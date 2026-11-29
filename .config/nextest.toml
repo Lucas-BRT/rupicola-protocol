@@ -1,0 +1,5 @@
+# CDP compositor timing tests launch real Chromium and measure frame cadence; run them
+# exclusively so parallel ffmpeg/X11 tests do not starve the browser on small CI runners.
+[[profile.default.overrides]]
+filter = "package(rupicola-capture) and binary(session_cdp)"
+threads-required = "num-cpus"

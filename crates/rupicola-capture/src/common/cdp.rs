@@ -1,8 +1,8 @@
 //! The Chromium backend as a session, written once and generated for each flavour.
 //!
 //! On Unix the session keeps one headless browser and speaks the Chrome `DevTools` Protocol to
-//! it over a pair of pipes: JSON messages, each ended by a NUL byte. Elsewhere the browser is
-//! run again for each screenshot.
+//! it over a pair of pipes: JSON messages, each ended by a NUL byte. Elsewhere it launches the
+//! browser with `--remote-debugging-port=0` and speaks the protocol over a local `WebSocket`.
 
 #[maybe_async_cfg::maybe(
     idents(
@@ -15,72 +15,52 @@
 pub(crate) mod flavour {
     use crate::backend::CdpBackend;
     use crate::backend::artifacts::Artifacts;
-    use crate::backend::cdp::BROWSER_CANDIDATES;
-    #[cfg(unix)]
-    use crate::backend::cdp::PAGE_HELPERS_JS;
-    #[cfg(unix)]
+    use crate::backend::cdp::{BROWSER_CANDIDATES, PAGE_HELPERS_JS};
     use crate::backend::dom_tree::{DOM_SNAPSHOT_JS, DomTree};
-    #[cfg(unix)]
     use crate::backend::messages::NO_FRAMES;
     use crate::backend::tool::Tool;
-    #[cfg(unix)]
     use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
-    #[cfg(unix)]
     use crate::backend::web_driver::Frame;
-    use crate::common::rt::Runtime;
-    #[cfg(unix)]
-    use crate::common::rt::{Child, ReadMessage};
-    use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
-    #[cfg(unix)]
-    use crate::session::ClipTelemetry;
-    use crate::session::{
-        Capabilities, CaptureError, Checkpoint, Clip, Environment, NetworkPolicy, Target,
-        WaitCondition,
+    #[cfg(not(unix))]
+    use crate::common::cdp_ws::{
+        flavour::WsClient, parse_devtools_active_port, parse_devtools_listening_url,
     };
-    #[cfg(unix)]
-    use crate::session::{Capability, ColorScheme, UiTreeMode};
-    use rupicola_protocol::UiAction;
-    #[cfg(unix)]
-    use rupicola_protocol::UiSnapshot;
-    #[cfg(unix)]
+    use crate::common::rt::{Child, ReadMessage, Runtime};
+    use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
+    use crate::session::{
+        Capabilities, Capability, CaptureError, Checkpoint, Clip, ClipTelemetry, ColorScheme,
+        Environment, NetworkPolicy, Target, UiTreeMode, WaitCondition,
+    };
+    use rupicola_protocol::{UiAction, UiSnapshot};
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     /// The byte that ends every message on the protocol's pipes.
     #[cfg(unix)]
     const MESSAGE_END: u8 = 0;
+    /// File Chromium writes with its `DevTools` port and path when `--remote-debugging-port=0` is used.
+    #[cfg(not(unix))]
+    const DEVTOOLS_ACTIVE_PORT: &str = "DevToolsActivePort";
     /// Folder, inside the output directory, that holds the browser's profile for a session.
-    #[cfg(unix)]
     const PROFILE_DIR: &str = ".chromium-profile";
     /// Milliseconds between two looks at a page that is being waited for.
-    #[cfg(unix)]
     const POLL_MS: u64 = 100;
-    #[cfg(unix)]
     const SETTLE_STABLE_FRAMES: u32 = 3;
-    #[cfg(unix)]
     const SETTLE_LIMIT_MS: u64 = 600;
-    #[cfg(unix)]
     const VIEW_TRANSITION_SETTLE_LIMIT_MS: u64 = 1500;
     /// Milliseconds a step may take when the plan names no limit.
-    #[cfg(unix)]
     const DEFAULT_TIMEOUT_MS: u64 = 10_000;
     /// The browser's helper processes keep writing to its profile for a moment after it is
     /// stopped, so removing the profile is tried again this many times, this far apart.
-    #[cfg(unix)]
     const PROFILE_REMOVE_ATTEMPTS: u32 = 20;
-    #[cfg(unix)]
     const PROFILE_REMOVE_RETRY_MS: u64 = 100;
     /// Default minimum interval between recorded compositor frames.
-    #[cfg(unix)]
     const RECORDING_STEP_MS: u64 = 40;
     /// Tolerance when comparing compositor frame deltas against `frame_interval_ms` so 60 Hz
     /// vsync jitter does not drop every other frame.
-    #[cfg(unix)]
     const FRAME_INTERVAL_TOLERANCE_MS: f64 = 1.0;
     /// Milliseconds per second.
-    #[cfg(unix)]
     const MS_PER_SECOND: f64 = 1000.0;
 
     /// Finds a Chromium-family browser.
@@ -107,7 +87,6 @@ pub(crate) mod flavour {
         }
     }
 
-    #[cfg(unix)]
     #[cfg_attr(feature = "async", async_trait::async_trait)]
     impl CaptureBackend for CdpBackend {
         fn id(&self) -> &'static str {
@@ -141,16 +120,28 @@ pub(crate) mod flavour {
                 .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
             let profile = out.join(PROFILE_DIR);
             let _ = Runtime::remove_dir_all(&profile).await;
-            let child = Runtime::spawn(self.launch(environment, &profile)).map_err(|e| {
+            #[allow(unused_mut)]
+            let mut child = Runtime::spawn(self.launch(environment, &profile)).map_err(|e| {
                 CaptureError::environment(format!("run {}: {e}", self.browser_bin.display()))
             })?;
+            #[cfg(unix)]
             if !child.has_pipes() {
                 return Err(CaptureError::environment(
                     "the browser has no protocol pipes",
                 ));
             }
+            #[cfg(not(unix))]
+            let ws = match connect_devtools_ws(&mut child, &profile).await {
+                Ok(ws) => ws,
+                Err(error) => {
+                    child.kill().await;
+                    return Err(error);
+                }
+            };
             let mut session = CdpSession {
                 child,
+                #[cfg(not(unix))]
+                ws,
                 session_id: String::new(),
                 next_id: 0,
                 artifacts: Artifacts::new(out),
@@ -173,8 +164,36 @@ pub(crate) mod flavour {
         }
     }
 
+    #[cfg(not(unix))]
+    async fn connect_devtools_ws(
+        child: &mut Child,
+        profile: &Path,
+    ) -> Result<WsClient, CaptureError> {
+        let mut ws_url = None;
+        while let Some(line) = child
+            .read_stderr_line()
+            .await
+            .map_err(|e| CaptureError::environment(format!("read browser stderr: {e}")))?
+        {
+            if let Some(found) = parse_devtools_listening_url(&line) {
+                ws_url = Some(found.to_owned());
+                break;
+            }
+        }
+        if ws_url.is_none()
+            && let Ok(contents) = Runtime::read_to_string(&profile.join(DEVTOOLS_ACTIVE_PORT)).await
+        {
+            ws_url = parse_devtools_active_port(&contents);
+        }
+        let ws_url = ws_url.ok_or_else(|| {
+            CaptureError::environment("the browser did not report a DevTools WebSocket URL")
+        })?;
+        WsClient::connect(&ws_url).await.map_err(|e| {
+            CaptureError::environment(format!("connect to DevTools WebSocket {ws_url}: {e}"))
+        })
+    }
+
     /// State of an active compositor-frame recording.
-    #[cfg(unix)]
     struct Recording {
         dir: PathBuf,
         started: Instant,
@@ -188,9 +207,10 @@ pub(crate) mod flavour {
     }
 
     /// One page of a headless browser, driven over the Chrome `DevTools` Protocol.
-    #[cfg(unix)]
     struct CdpSession {
         child: Child,
+        #[cfg(not(unix))]
+        ws: WsClient,
         /// The page's session on the protocol, once it is attached.
         session_id: String,
         /// The id of the last command sent.
@@ -206,8 +226,63 @@ pub(crate) mod flavour {
         recording: Option<Recording>,
     }
 
-    #[cfg(unix)]
     impl CdpSession {
+        async fn send_raw(&mut self, mut bytes: Vec<u8>) -> Result<(), CaptureError> {
+            #[cfg(unix)]
+            {
+                bytes.push(MESSAGE_END);
+                self.child
+                    .write(&bytes)
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("write to the browser: {e}")))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = &mut bytes;
+                self.ws
+                    .send_text(&bytes)
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("write to the browser: {e}")))
+            }
+        }
+
+        async fn read_raw(&mut self) -> Result<Option<Vec<u8>>, CaptureError> {
+            #[cfg(unix)]
+            {
+                self.child
+                    .read_message(MESSAGE_END)
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
+            }
+            #[cfg(not(unix))]
+            {
+                self.ws
+                    .read_message()
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
+            }
+        }
+
+        async fn read_raw_timeout(
+            &mut self,
+            timeout: Duration,
+        ) -> Result<ReadMessage, CaptureError> {
+            #[cfg(unix)]
+            {
+                self.child
+                    .read_message_timeout(MESSAGE_END, timeout)
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
+            }
+            #[cfg(not(unix))]
+            {
+                self.ws
+                    .read_message_timeout(timeout)
+                    .await
+                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
+            }
+        }
+
         /// Sends a CDP command without waiting for its reply, returning its assigned id.
         async fn send_only(
             &mut self,
@@ -222,13 +297,9 @@ pub(crate) mod flavour {
             if to_page {
                 message["sessionId"] = Value::String(self.session_id.clone());
             }
-            let mut bytes = serde_json::to_vec(&message)
+            let bytes = serde_json::to_vec(&message)
                 .map_err(|e| CaptureError::environment(format!("write to the browser: {e}")))?;
-            bytes.push(MESSAGE_END);
-            self.child
-                .write(&bytes)
-                .await
-                .map_err(|e| CaptureError::environment(format!("write to the browser: {e}")))?;
+            self.send_raw(bytes).await?;
             Ok(id)
         }
 
@@ -295,10 +366,8 @@ pub(crate) mod flavour {
             let id = self.send_only(to_page, method, params).await?;
             loop {
                 let raw = self
-                    .child
-                    .read_message(MESSAGE_END)
-                    .await
-                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))?
+                    .read_raw()
+                    .await?
                     .ok_or_else(|| CaptureError::environment("the browser exited"))?;
                 let maybe_reply = self.handle_incoming(&raw, Some(id)).await?;
                 let Some(reply) = maybe_reply else {
@@ -683,12 +752,7 @@ pub(crate) mod flavour {
                     break;
                 }
                 let remaining = deadline.saturating_duration_since(now);
-                match self
-                    .child
-                    .read_message_timeout(MESSAGE_END, remaining)
-                    .await
-                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))?
-                {
+                match self.read_raw_timeout(remaining).await? {
                     ReadMessage::Message(raw) => {
                         let _ = self.handle_incoming(&raw, None).await?;
                     }
@@ -721,7 +785,6 @@ pub(crate) mod flavour {
         }
     }
 
-    #[cfg(unix)]
     #[cfg_attr(feature = "async", async_trait::async_trait)]
     impl CaptureSession for CdpSession {
         async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
@@ -947,120 +1010,6 @@ pub(crate) mod flavour {
                     break;
                 }
             }
-            Ok(())
-        }
-    }
-
-    /// The browser, run again for each screenshot, where its protocol pipes do not exist.
-    #[cfg(not(unix))]
-    #[cfg_attr(feature = "async", async_trait::async_trait)]
-    impl CaptureBackend for CdpBackend {
-        fn id(&self) -> &'static str {
-            "web-chromium-headless"
-        }
-
-        fn capabilities(&self) -> Capabilities {
-            Capabilities::default()
-        }
-
-        async fn start(
-            &self,
-            target: &Target,
-            environment: &Environment,
-            out: &Path,
-        ) -> Result<Box<dyn CaptureSession>, CaptureError> {
-            crate::common::network::flavour::check_network_url(
-                environment.network_policy,
-                &target.command,
-            )
-            .await?;
-            Runtime::create_dir_all(out)
-                .await
-                .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
-            Ok(Box::new(OneShotSession {
-                backend: self.clone(),
-                url: target.command.clone(),
-                environment: environment.clone(),
-                artifacts: Artifacts::new(out),
-            }))
-        }
-    }
-
-    /// A page captured by one headless browser run per screenshot.
-    #[cfg(not(unix))]
-    struct OneShotSession {
-        backend: CdpBackend,
-        url: String,
-        environment: Environment,
-        artifacts: Artifacts,
-    }
-
-    #[cfg(not(unix))]
-    impl OneShotSession {
-        fn unsupported(what: &str) -> CaptureError {
-            CaptureError::environment(format!(
-                "this backend cannot {what}: it only takes screenshots"
-            ))
-        }
-    }
-
-    #[cfg(not(unix))]
-    #[cfg_attr(feature = "async", async_trait::async_trait)]
-    impl CaptureSession for OneShotSession {
-        async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-            match action {
-                UiAction::WaitMs { ms } => {
-                    Runtime::sleep(*ms).await;
-                    Ok(())
-                }
-                _ => Err(Self::unsupported("act on the page")),
-            }
-        }
-
-        async fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
-            match condition {
-                WaitCondition::Delay { ms } => {
-                    Runtime::sleep(*ms).await;
-                    Ok(())
-                }
-                WaitCondition::Visible { .. } | WaitCondition::Text { .. } => {
-                    Err(Self::unsupported("wait on the page"))
-                }
-            }
-        }
-
-        async fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
-            let png = self.artifacts.png(id)?;
-            let status =
-                Runtime::status(self.backend.screenshot(&self.url, &self.environment, &png))
-                    .await
-                    .map_err(|e| {
-                        CaptureError::environment(format!(
-                            "run {}: {e}",
-                            self.backend.browser_bin.display()
-                        ))
-                    })?;
-            if !status.success() || !Runtime::exists(&png).await {
-                return Err(CaptureError::target(format!(
-                    "headless browser screenshot failed with {status}"
-                )));
-            }
-            Ok(Checkpoint {
-                id: id.to_owned(),
-                png,
-                snapshot: None,
-            })
-        }
-
-        async fn start_recording(&mut self) -> Result<(), CaptureError> {
-            Err(Self::unsupported("record"))
-        }
-
-        async fn stop_recording(&mut self, _id: &str) -> Result<Clip, CaptureError> {
-            Err(Self::unsupported("record"))
-        }
-
-        async fn finish(self: Box<Self>) -> Result<(), CaptureError> {
             Ok(())
         }
     }

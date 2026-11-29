@@ -388,6 +388,20 @@ mod flavour {
         }
         assert!(report.iter().any(|b| b.id == "web-firefox"));
         assert!(report.iter().any(|b| b.id == "web-safari"));
+        assert!(report.iter().any(|b| b.id == "web-chromium-cdp"));
+    }
+
+    #[test]
+    fn cdp_backend_reports_cdp_id_and_capabilities() {
+        let backend = crate::backend::CdpBackend::new("chromium");
+        assert_eq!(backend.id(), "web-chromium-cdp");
+        let caps = backend.capabilities();
+        assert!(caps.contains(Capability::Actions));
+        assert!(caps.contains(Capability::UiTree));
+        assert!(caps.contains(Capability::Video));
+        assert!(caps.contains(Capability::ColorScheme));
+        assert!(caps.contains(Capability::Scale));
+        assert!(caps.contains(Capability::FullPage));
     }
 
     #[sync_test]
@@ -438,12 +452,11 @@ mod flavour {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cdp_backend_no_sandbox_is_opt_in() {
         let env = Environment::new([800, 600]);
-        let default_cmd =
-            crate::backend::CdpBackend::new("chromium").launch(&env, Path::new("/tmp/p"));
+        let profile = std::env::temp_dir().join("p");
+        let default_cmd = crate::backend::CdpBackend::new("chromium").launch(&env, &profile);
         let default_args: Vec<_> = default_cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -452,7 +465,7 @@ mod flavour {
 
         let opt_in_cmd = crate::backend::CdpBackend::new("chromium")
             .with_no_sandbox(true)
-            .launch(&env, Path::new("/tmp/p"));
+            .launch(&env, &profile);
         let opt_in_args: Vec<_> = opt_in_cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())

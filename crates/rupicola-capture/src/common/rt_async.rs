@@ -23,6 +23,7 @@ pub(crate) struct Child {
     inner: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
     stdout: Option<BufReader<tokio::process::ChildStdout>>,
+    stderr: Option<BufReader<tokio::process::ChildStderr>>,
     read_buf: Vec<u8>,
 }
 
@@ -97,6 +98,17 @@ impl Child {
         let mut line = String::new();
         Ok((stdout.read_line(&mut line).await? > 0).then_some(line))
     }
+
+    /// Reads one line from the process's stderr; `None` at the end of the stream.
+    #[allow(dead_code)]
+    pub(crate) async fn read_stderr_line(&mut self) -> io::Result<Option<String>> {
+        let stderr = self
+            .stderr
+            .as_mut()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        let mut line = String::new();
+        Ok((stderr.read_line(&mut line).await? > 0).then_some(line))
+    }
 }
 
 /// A std command, ready to run on tokio and to be killed when dropped.
@@ -115,6 +127,7 @@ impl Runtime {
         Ok(Child {
             stdin: inner.stdin.take(),
             stdout: inner.stdout.take().map(BufReader::new),
+            stderr: inner.stderr.take().map(BufReader::new),
             read_buf: Vec::new(),
             inner,
         })
@@ -240,5 +253,47 @@ impl Runtime {
     pub(crate) async fn log_file(path: &Path) -> io::Result<Stdio> {
         let file = tokio::fs::File::create(path).await?;
         Ok(Stdio::from(file.into_std().await))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn read_to_string(path: &Path) -> io::Result<String> {
+        tokio::fs::read_to_string(path).await
+    }
+}
+
+/// Async TCP connection used by the `WebSocket` CDP transport.
+pub(crate) struct TcpConnection {
+    stream: tokio::net::TcpStream,
+}
+
+impl TcpConnection {
+    pub(crate) async fn connect(host: &str, port: u16) -> io::Result<Self> {
+        let stream = tokio::net::TcpStream::connect((host, port)).await?;
+        let _ = stream.set_nodelay(true);
+        Ok(Self { stream })
+    }
+
+    pub(crate) async fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.stream.write_all(data).await?;
+        self.stream.flush().await
+    }
+
+    pub(crate) async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use tokio::io::AsyncReadExt as _;
+        self.stream.read(buf).await
+    }
+
+    #[cfg_attr(unix, allow(dead_code))]
+    pub(crate) async fn read_timeout(
+        &mut self,
+        buf: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<Option<usize>> {
+        use tokio::io::AsyncReadExt as _;
+        match tokio::time::timeout(timeout, self.stream.read(buf)).await {
+            Ok(Ok(n)) => Ok(Some(n)),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Ok(None),
+        }
     }
 }
