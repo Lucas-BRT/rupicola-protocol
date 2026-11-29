@@ -6,6 +6,7 @@
 pub(crate) mod android_adb;
 pub(crate) mod annotate;
 pub(crate) mod cdp;
+pub(crate) mod cdp_ws;
 #[cfg(unix)]
 pub(crate) mod gtk_broadway;
 #[cfg(unix)]

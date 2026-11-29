@@ -136,7 +136,6 @@ pub(crate) mod flavour {
         } else {
             vec![CHROMIUM_DEP.to_owned()]
         };
-        #[cfg(unix)]
         let (id, capabilities) = (
             "web-chromium-cdp",
             Capabilities::of(&[
@@ -148,8 +147,6 @@ pub(crate) mod flavour {
                 Capability::FullPage,
             ]),
         );
-        #[cfg(not(unix))]
-        let (id, capabilities) = ("web-chromium-headless", Capabilities::default());
 
         BackendReport {
             id: id.to_owned(),

@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// What the live session evaluates in the page to find elements and ask about them.
-#[cfg(unix)]
 pub(crate) const PAGE_HELPERS_JS: &str = include_str!("../cdp_page.js");
 /// The shell that gives the browser its pipes.
 #[cfg(unix)]
@@ -34,10 +33,9 @@ pub(crate) const BROWSER_CANDIDATES: [&str; 10] = [
 /// Lightweight Web capture backend using a local Chromium/Chrome binary directly, requiring no
 /// Node.js or Playwright installation.
 ///
-/// On Unix it keeps one headless browser for the whole session and talks to it over the Chrome
-/// `DevTools` Protocol, so the page loads once, waits can look at it, and a checkpoint can come
-/// with the page's UI tree. Elsewhere it runs the browser again for each screenshot, so the
-/// page cannot be driven between checkpoints.
+/// On Unix it talks to the headless browser over `--remote-debugging-pipe`. Elsewhere it launches
+/// the browser with `--remote-debugging-port=0` and drives the Chrome `DevTools` Protocol over a
+/// local `WebSocket` connection.
 #[derive(Clone, Debug)]
 pub struct CdpBackend {
     pub browser_bin: PathBuf,
@@ -71,53 +69,51 @@ impl CdpBackend {
         self
     }
 
-    /// The command that starts the browser with its protocol on the session's pipes, a fresh
+    /// The command that starts the browser with its `DevTools` protocol transport, a fresh
     /// profile in `profile`, and a blank page.
-    #[cfg(unix)]
     pub(crate) fn launch(&self, environment: &Environment, profile: &Path) -> Command {
         let [width, height] = environment.viewport;
-        let mut command = Command::new(SHELL);
-        command
-            .arg("-c")
-            .arg(PIPE_SCRIPT)
-            .arg(&self.browser_bin)
-            .args([
-                "--headless=new",
-                "--disable-gpu",
-                "--hide-scrollbars",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--force-color-profile=srgb",
-                "--remote-debugging-pipe",
-            ]);
+        #[cfg(unix)]
+        let mut command = {
+            let mut cmd = Command::new(SHELL);
+            cmd.arg("-c").arg(PIPE_SCRIPT).arg(&self.browser_bin);
+            cmd
+        };
+        #[cfg(not(unix))]
+        let mut command = Command::new(&self.browser_bin);
+
+        command.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--force-color-profile=srgb",
+        ]);
+        #[cfg(unix)]
+        command.arg("--remote-debugging-pipe");
+        #[cfg(not(unix))]
+        command.arg("--remote-debugging-port=0");
+
         if self.no_sandbox {
             command.arg("--no-sandbox");
         }
         command
             .arg(format!("--window-size={width},{height}"))
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("about:blank")
+            .arg("about:blank");
+
+        #[cfg(unix)]
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(not(unix))]
         command
-    }
-
-    /// The command that loads `url` and saves a screenshot of it to `png`.
-    #[cfg(not(unix))]
-    pub(crate) fn screenshot(&self, url: &str, environment: &Environment, png: &Path) -> Command {
-        let [width, height] = environment.viewport;
-        let mut command = Command::new(&self.browser_bin);
-        command.args(["--headless=new", "--disable-gpu", "--hide-scrollbars"]);
-        if self.no_sandbox {
-            command.arg("--no-sandbox");
-        }
-        command
-            .arg(format!("--window-size={width},{height}"))
-            .arg(format!("--screenshot={}", png.display()))
-            .arg(url)
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
+
         command
     }
 }

@@ -28,6 +28,7 @@ pub(crate) struct Child {
     inner: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
     stdout: Option<BufReader<std::process::ChildStdout>>,
+    stderr: Option<BufReader<std::process::ChildStderr>>,
 }
 
 impl Child {
@@ -98,6 +99,17 @@ impl Child {
         let mut line = String::new();
         Ok((stdout.read_line(&mut line)? > 0).then_some(line))
     }
+
+    /// Reads one line from the process's stderr; `None` at the end of the stream.
+    #[allow(dead_code)]
+    pub(crate) fn read_stderr_line(&mut self) -> io::Result<Option<String>> {
+        let stderr = self
+            .stderr
+            .as_mut()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        let mut line = String::new();
+        Ok((stderr.read_line(&mut line)? > 0).then_some(line))
+    }
 }
 
 impl Drop for Child {
@@ -115,6 +127,7 @@ impl Runtime {
         Ok(Child {
             stdin: inner.stdin.take(),
             stdout: inner.stdout.take().map(BufReader::new),
+            stderr: inner.stderr.take().map(BufReader::new),
             inner,
         })
     }
@@ -222,5 +235,58 @@ impl Runtime {
     /// A new file at `path`, as the stdout or stderr of a process.
     pub(crate) fn log_file(path: &Path) -> io::Result<Stdio> {
         std::fs::File::create(path).map(Stdio::from)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+}
+
+/// Blocking TCP connection used by the `WebSocket` CDP transport.
+pub(crate) struct TcpConnection {
+    stream: TcpStream,
+}
+
+impl TcpConnection {
+    pub(crate) fn connect(host: &str, port: u16) -> io::Result<Self> {
+        let stream = TcpStream::connect((host, port))?;
+        let _ = stream.set_nodelay(true);
+        Ok(Self { stream })
+    }
+
+    pub(crate) fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.stream.write_all(data)?;
+        self.stream.flush()
+    }
+
+    pub(crate) fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use std::io::Read as _;
+        self.stream.set_read_timeout(None)?;
+        self.stream.read(buf)
+    }
+
+    #[cfg_attr(unix, allow(dead_code))]
+    pub(crate) fn read_timeout(
+        &mut self,
+        buf: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<Option<usize>> {
+        use std::io::Read as _;
+        self.stream.set_read_timeout(Some(timeout))?;
+        let res = self.stream.read(buf);
+        let _ = self.stream.set_read_timeout(None);
+        match res {
+            Ok(n) => Ok(Some(n)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
