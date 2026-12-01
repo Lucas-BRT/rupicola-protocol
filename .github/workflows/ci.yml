@@ -61,4 +61,17 @@ jobs:
       - name: Install ffmpeg
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: Install ffmpeg
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --version=9.0.2 --no-progress -y
+      - name: Use the runner's Chrome for the CDP tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          if (-not (Test-Path $chrome)) { throw "Chrome not found at $chrome" }
+          "RUPICOLA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: cargo nextest run --locked --workspace
+        env:
+          # A missing browser fails the CDP tests instead of skipping them.
+          RUPICOLA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}

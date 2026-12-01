@@ -39,7 +39,6 @@ pub(crate) struct Child {
     inner: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
     stdout: Option<BufReader<std::process::ChildStdout>>,
-    stderr: Option<BufReader<std::process::ChildStderr>>,
     /// Messages from a thread that owns `stdout`, once a timed read has asked for one.
     pump: Option<Receiver<Delivery>>,
 }
@@ -53,6 +52,12 @@ impl Child {
 
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
         self.inner.wait()
+    }
+
+    /// Whether the process has already ended.
+    #[cfg_attr(unix, allow(dead_code))]
+    pub(crate) fn has_exited(&mut self) -> bool {
+        matches!(self.inner.try_wait(), Ok(Some(_)))
     }
 
     /// Whether both stdin and stdout are piped.
@@ -137,17 +142,6 @@ impl Child {
         let mut line = String::new();
         Ok((stdout.read_line(&mut line)? > 0).then_some(line))
     }
-
-    /// Reads one line from the process's stderr; `None` at the end of the stream.
-    #[allow(dead_code)]
-    pub(crate) fn read_stderr_line(&mut self) -> io::Result<Option<String>> {
-        let stderr = self
-            .stderr
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        let mut line = String::new();
-        Ok((stderr.read_line(&mut line)? > 0).then_some(line))
-    }
 }
 
 impl Drop for Child {
@@ -165,7 +159,6 @@ impl Runtime {
         Ok(Child {
             stdin: inner.stdin.take(),
             stdout: inner.stdout.take().map(BufReader::new),
-            stderr: inner.stderr.take().map(BufReader::new),
             pump: None,
             inner,
         })

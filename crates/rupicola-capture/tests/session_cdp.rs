@@ -1,7 +1,5 @@
 //! The Chromium CDP backend as a session (without Playwright).
 
-#![cfg(unix)]
-
 use rupicola_capture::{
     asynchronous::{CdpBackend, CdpDiscovery as _, run_plan},
     session::{Environment, NetworkPolicy, Plan, Step, Target, UiTreeMode, WaitCondition},
@@ -96,6 +94,22 @@ const TRANSITION_PROJECTS_HTML: &str = r#"<!doctype html>
 <body><main id="projects-done">Projects route completed</main></body>
 </html>"#;
 
+/// Whether a missing browser is a failure instead of a skip, as it is in CI.
+fn browser_required() -> bool {
+    std::env::var_os("RUPICOLA_REQUIRE_BROWSER").is_some_and(|value| !value.is_empty())
+}
+
+/// The browser to test with; `None` skips the test when none is installed, unless
+/// `RUPICOLA_REQUIRE_BROWSER` is set.
+async fn browser() -> Option<CdpBackend> {
+    let backend = CdpBackend::discover().await;
+    assert!(
+        backend.is_some() || !browser_required(),
+        "no Chromium-family browser found, and RUPICOLA_REQUIRE_BROWSER is set"
+    );
+    backend
+}
+
 fn png_height(path: &std::path::Path) -> u32 {
     let bytes = std::fs::read(path).unwrap();
     let slice = &bytes[PNG_IHDR_HEIGHT_OFFSET..PNG_IHDR_HEIGHT_OFFSET + 4];
@@ -141,7 +155,7 @@ fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread
 
 #[tokio::test]
 async fn cdp_click_activates_delegated_and_normal_navigation_links() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
 
@@ -199,7 +213,7 @@ async fn cdp_click_activates_delegated_and_normal_navigation_links() {
 
 #[tokio::test]
 async fn cdp_settles_cross_document_view_transition_before_next_click() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
     let (url, _srv) = serve_pages(vec![
@@ -251,7 +265,7 @@ async fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
     ) else {
         return;
     };
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
     let out = std::env::temp_dir().join("rupicola-cdp-panel-navigation-test");
@@ -339,7 +353,7 @@ async fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
 
 #[tokio::test]
 async fn cdp_supports_actions_wait_and_full_page_without_playwright() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
 
@@ -408,7 +422,7 @@ const MAX_JITTER_DROP_DIVISOR: usize = 10;
 
 #[tokio::test]
 async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
     if Command::new("ffprobe").arg("-version").output().is_err() {
@@ -518,7 +532,7 @@ async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions(
 
 #[tokio::test]
 async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
     if Command::new("ffprobe").arg("-version").output().is_err() {
@@ -581,7 +595,7 @@ async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
 
 #[tokio::test]
 async fn cdp_records_video_clip_without_playwright() {
-    let Some(backend) = CdpBackend::discover().await else {
+    let Some(backend) = browser().await else {
         return;
     };
 

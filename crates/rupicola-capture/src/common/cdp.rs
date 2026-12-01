@@ -22,9 +22,7 @@ pub(crate) mod flavour {
     use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
     use crate::backend::web_driver::Frame;
     #[cfg(not(unix))]
-    use crate::common::cdp_ws::{
-        flavour::WsClient, parse_devtools_active_port, parse_devtools_listening_url,
-    };
+    use crate::common::cdp_ws::flavour::{WsClient, wait_for_devtools_url};
     use crate::common::rt::{Child, ReadMessage, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
@@ -39,9 +37,6 @@ pub(crate) mod flavour {
     /// The byte that ends every message on the protocol's pipes.
     #[cfg(unix)]
     const MESSAGE_END: u8 = 0;
-    /// File Chromium writes with its `DevTools` port and path when `--remote-debugging-port=0` is used.
-    #[cfg(not(unix))]
-    const DEVTOOLS_ACTIVE_PORT: &str = "DevToolsActivePort";
     /// Folder, inside the output directory, that holds the browser's profile for a session.
     const PROFILE_DIR: &str = ".chromium-profile";
     /// Milliseconds between two looks at a page that is being waited for.
@@ -124,6 +119,7 @@ pub(crate) mod flavour {
             Runtime::create_dir_all(out)
                 .await
                 .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+            let startup_timeout_ms = environment.timeout_ms.unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS);
             let profile = out.join(PROFILE_DIR);
             let _ = Runtime::remove_dir_all(&profile).await;
             #[allow(unused_mut)]
@@ -137,7 +133,7 @@ pub(crate) mod flavour {
                 ));
             }
             #[cfg(not(unix))]
-            let ws = match connect_devtools_ws(&mut child, &profile).await {
+            let ws = match connect_devtools_ws(&mut child, &profile, startup_timeout_ms).await {
                 Ok(ws) => ws,
                 Err(error) => {
                     child.kill().await;
@@ -154,7 +150,7 @@ pub(crate) mod flavour {
                 profile,
                 tree: environment.ui_tree != UiTreeMode::Off,
                 timeout_ms: environment.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
-                startup_timeout_ms: environment.timeout_ms.unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS),
+                startup_timeout_ms,
                 settle_ms: environment.settle_ms.unwrap_or(0),
                 network_policy: environment.network_policy,
                 frame_interval_ms: environment
@@ -175,26 +171,9 @@ pub(crate) mod flavour {
     async fn connect_devtools_ws(
         child: &mut Child,
         profile: &Path,
+        timeout_ms: u64,
     ) -> Result<WsClient, CaptureError> {
-        let mut ws_url = None;
-        while let Some(line) = child
-            .read_stderr_line()
-            .await
-            .map_err(|e| CaptureError::environment(format!("read browser stderr: {e}")))?
-        {
-            if let Some(found) = parse_devtools_listening_url(&line) {
-                ws_url = Some(found.to_owned());
-                break;
-            }
-        }
-        if ws_url.is_none()
-            && let Ok(contents) = Runtime::read_to_string(&profile.join(DEVTOOLS_ACTIVE_PORT)).await
-        {
-            ws_url = parse_devtools_active_port(&contents);
-        }
-        let ws_url = ws_url.ok_or_else(|| {
-            CaptureError::environment("the browser did not report a DevTools WebSocket URL")
-        })?;
+        let ws_url = wait_for_devtools_url(child, profile, timeout_ms).await?;
         WsClient::connect(&ws_url).await.map_err(|e| {
             CaptureError::environment(format!("connect to DevTools WebSocket {ws_url}: {e}"))
         })

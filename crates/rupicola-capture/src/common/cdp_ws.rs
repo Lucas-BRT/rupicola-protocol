@@ -1,8 +1,12 @@
 //! Minimal RFC 6455 `WebSocket` client over loopback TCP for the Chromium `DevTools` Protocol
 //! on platforms without `--remote-debugging-pipe`.
 
+/// File Chromium writes in its profile with the port and path of its `DevTools` endpoint.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) const DEVTOOLS_LISTENING_PREFIX: &str = "DevTools listening on ";
+const DEVTOOLS_ACTIVE_PORT: &str = "DevToolsActivePort";
+/// Milliseconds between two looks for that file.
+#[cfg_attr(not(test), allow(dead_code))]
+const ACTIVE_PORT_POLL_MS: u64 = 50;
 
 const WS_SCHEME: &str = "ws://";
 const WS_DEFAULT_PORT: u16 = 80;
@@ -25,17 +29,6 @@ const OP_BINARY: u8 = 0x2;
 const OP_CLOSE: u8 = 0x8;
 const OP_PING: u8 = 0x9;
 const OP_PONG: u8 = 0xA;
-
-/// Extracts the `ws://...` URL from a Chromium stderr line.
-#[cfg_attr(not(test), allow(dead_code))]
-#[must_use]
-pub(crate) fn parse_devtools_listening_url(line: &str) -> Option<&str> {
-    let idx = line.find(DEVTOOLS_LISTENING_PREFIX)?;
-    let rest = line[idx + DEVTOOLS_LISTENING_PREFIX.len()..].trim();
-    rest.split_whitespace()
-        .next()
-        .filter(|url| url.starts_with(WS_SCHEME))
-}
 
 /// Builds a `ws://127.0.0.1:<port><path>` URL from the contents of `DevToolsActivePort`.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -153,13 +146,52 @@ fn next_mask(counter: &mut u32) -> [u8; 4] {
 )]
 pub(crate) mod flavour {
     use super::{
-        FIN_BIT, HANDSHAKE_KEY, HEADER_END, LEN_16, LEN_64, LEN_MASK, MASK_BIT,
-        MAX_HANDSHAKE_BYTES, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT,
-        OPCODE_MASK, READ_CHUNK_BYTES, encode_client_frame, next_mask, parse_ws_url,
+        ACTIVE_PORT_POLL_MS, DEVTOOLS_ACTIVE_PORT, FIN_BIT, HANDSHAKE_KEY, HEADER_END, LEN_16,
+        LEN_64, LEN_MASK, MASK_BIT, MAX_HANDSHAKE_BYTES, OP_BINARY, OP_CLOSE, OP_CONTINUATION,
+        OP_PING, OP_PONG, OP_TEXT, OPCODE_MASK, READ_CHUNK_BYTES, encode_client_frame, next_mask,
+        parse_devtools_active_port, parse_ws_url,
     };
-    use crate::common::rt::{ReadMessage, TcpConnection};
+    use crate::common::rt::{Child, ReadMessage, Runtime, TcpConnection};
+    use crate::session::CaptureError;
     use std::io;
-    use std::time::Duration;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    /// Waits for the browser to write its `DevTools` endpoint into `profile` and returns the
+    /// `ws://` URL. Chromium writes the file once it listens, so this needs neither its stderr
+    /// nor its stdout.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when the browser exits first or `timeout_ms` passes without it
+    /// reporting a port.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) async fn wait_for_devtools_url(
+        child: &mut Child,
+        profile: &Path,
+        timeout_ms: u64,
+    ) -> Result<String, CaptureError> {
+        let file = profile.join(DEVTOOLS_ACTIVE_PORT);
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if let Ok(contents) = Runtime::read_to_string(&file).await
+                && let Some(url) = parse_devtools_active_port(&contents)
+            {
+                return Ok(url);
+            }
+            if child.has_exited() {
+                return Err(CaptureError::environment(
+                    "the browser exited before it reported a DevTools port",
+                ));
+            }
+            if Instant::now() >= deadline {
+                return Err(CaptureError::environment(format!(
+                    "the browser did not report a DevTools port within {timeout_ms} ms"
+                )));
+            }
+            Runtime::sleep(ACTIVE_PORT_POLL_MS).await;
+        }
+    }
 
     /// One `WebSocket` connection to a Chromium `DevTools` endpoint.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -371,16 +403,6 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn parses_devtools_listening_url_from_stderr() {
-        let line = "[1129/082000.123:INFO:headless_shell.cc(100)] DevTools listening on ws://127.0.0.1:45678/devtools/browser/abc-123\n";
-        assert_eq!(
-            parse_devtools_listening_url(line),
-            Some("ws://127.0.0.1:45678/devtools/browser/abc-123")
-        );
-        assert_eq!(parse_devtools_listening_url("unrelated log line"), None);
-    }
-
-    #[test]
     fn parses_devtools_active_port_file() {
         let contents = "45678\n/devtools/browser/abc-123\n";
         assert_eq!(
@@ -531,6 +553,79 @@ mod tests {
             crate::common::rt_sync::ReadMessage::Timeout
         ));
         server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    const WRITES_PORT: &str =
+        r#"sleep 0.2; printf '9222\n/devtools/browser/abc\n' > "$0/DevToolsActivePort"; sleep 30"#;
+    #[cfg(unix)]
+    const REPORTED_URL: &str = "ws://127.0.0.1:9222/devtools/browser/abc";
+    #[cfg(unix)]
+    const GIVE_UP_MS: u64 = 300;
+
+    /// A shell standing in for the browser, with a fresh profile directory as `$0`.
+    #[cfg(unix)]
+    fn fake_browser(name: &str, script: &str) -> (std::process::Command, std::path::PathBuf) {
+        use std::process::{Command, Stdio};
+        let profile = std::env::temp_dir().join(format!(
+            "rupicola-ws-discovery-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).unwrap();
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", script])
+            .arg(&profile)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        (command, profile)
+    }
+
+    #[cfg(all(feature = "sync", unix))]
+    #[test]
+    fn sync_discovery_reads_the_port_the_browser_writes() {
+        use crate::common::rt_sync::Runtime;
+        let wait = super::sync::wait_for_devtools_url;
+
+        let (command, profile) = fake_browser("sync-ok", WRITES_PORT);
+        let mut child = Runtime::spawn(command).unwrap();
+        assert_eq!(wait(&mut child, &profile, 10_000).unwrap(), REPORTED_URL);
+
+        let (command, profile) = fake_browser("sync-exit", "exit 0");
+        let mut child = Runtime::spawn(command).unwrap();
+        let error = wait(&mut child, &profile, 10_000).unwrap_err();
+        assert!(error.message.contains("exited"), "{error}");
+
+        let (command, profile) = fake_browser("sync-silent", "sleep 30");
+        let mut child = Runtime::spawn(command).unwrap();
+        let error = wait(&mut child, &profile, GIVE_UP_MS).unwrap_err();
+        assert!(error.message.contains("did not report"), "{error}");
+    }
+
+    #[cfg(all(feature = "async", unix))]
+    #[tokio::test]
+    async fn async_discovery_reads_the_port_the_browser_writes() {
+        use crate::common::rt_async::Runtime;
+        let wait = super::asynchronous::wait_for_devtools_url;
+
+        let (command, profile) = fake_browser("async-ok", WRITES_PORT);
+        let mut child = Runtime::spawn(command).unwrap();
+        assert_eq!(
+            wait(&mut child, &profile, 10_000).await.unwrap(),
+            REPORTED_URL
+        );
+
+        let (command, profile) = fake_browser("async-exit", "exit 0");
+        let mut child = Runtime::spawn(command).unwrap();
+        let error = wait(&mut child, &profile, 10_000).await.unwrap_err();
+        assert!(error.message.contains("exited"), "{error}");
+
+        let (command, profile) = fake_browser("async-silent", "sleep 30");
+        let mut child = Runtime::spawn(command).unwrap();
+        let error = wait(&mut child, &profile, GIVE_UP_MS).await.unwrap_err();
+        assert!(error.message.contains("did not report"), "{error}");
     }
 
     #[cfg(feature = "async")]
