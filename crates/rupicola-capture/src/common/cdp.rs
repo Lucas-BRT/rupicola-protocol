@@ -619,7 +619,9 @@ pub(crate) mod flavour {
                         self.timeout_ms
                     )));
                 }
-                Runtime::sleep(POLL_MS).await;
+                // While recording, this reads the browser too, so frames are acknowledged as
+                // they arrive instead of once per poll.
+                self.wait_ms(POLL_MS).await?;
             }
         }
 
