@@ -61,6 +61,9 @@ jobs:
       - name: Install ffmpeg
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: Install ffmpeg
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --version=9.0.2 --no-progress -y
       - name: Use the runner's Chrome for the CDP tests
         if: runner.os == 'Windows'
         shell: pwsh
