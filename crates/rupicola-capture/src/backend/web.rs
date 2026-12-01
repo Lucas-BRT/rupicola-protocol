@@ -85,13 +85,16 @@ impl WebBackend {
 pub(crate) struct Encoder;
 
 impl Encoder {
-    /// The `ffmpeg` concat list that holds each frame until the next was taken.
-    pub(crate) fn frame_list(frames: &[Frame]) -> String {
+    /// The `ffmpeg` concat list that holds each frame until the next was taken, and the last
+    /// one until `end_ms`, when the clip ended on the frames' clock, if that is later than the
+    /// default hold.
+    pub(crate) fn frame_list(frames: &[Frame], end_ms: Option<f64>) -> String {
         let mut script = String::new();
         for (index, frame) in frames.iter().enumerate() {
-            let seconds = frames.get(index + 1).map_or(LAST_FRAME_SECONDS, |next| {
-                (next.ms - frame.ms) / MS_PER_SECOND
-            });
+            let seconds = frames.get(index + 1).map_or_else(
+                || Self::last_hold(frame, end_ms),
+                |next| (next.ms - frame.ms) / MS_PER_SECOND,
+            );
             let _ = write!(
                 script,
                 "file '{}'\noption framerate {CONCAT_INPUT_FRAMERATE}\nduration {seconds:.3}\n",
@@ -107,6 +110,13 @@ impl Encoder {
             );
         }
         script
+    }
+
+    /// Seconds the last frame is held: until `end_ms`, but never less than the default hold.
+    fn last_hold(last: &Frame, end_ms: Option<f64>) -> f64 {
+        end_ms.map_or(LAST_FRAME_SECONDS, |end| {
+            ((end - last.ms) / MS_PER_SECOND).max(LAST_FRAME_SECONDS)
+        })
     }
 
     /// `path` made absolute, because `ffmpeg` reads the paths in a list relative to the
@@ -144,13 +154,48 @@ mod tests {
 
     #[test]
     fn the_frame_list_names_frames_by_absolute_path() {
-        let list = Encoder::frame_list(&[Frame {
-            file: PathBuf::from(RELATIVE_FRAME),
-            ms: 0.0,
-        }]);
+        let list = Encoder::frame_list(
+            &[Frame {
+                file: PathBuf::from(RELATIVE_FRAME),
+                ms: 0.0,
+            }],
+            None,
+        );
         let expected =
             std::path::absolute(std::env::current_dir().unwrap().join(RELATIVE_FRAME)).unwrap();
         assert!(list.contains(&format!("file '{}'", expected.display())));
+    }
+
+    fn two_frames() -> [Frame; 2] {
+        ["a", "b"].map(|name| Frame {
+            file: PathBuf::from(format!("/frames/{name}.jpg")),
+            ms: if name == "a" { 0.0 } else { 100.0 },
+        })
+    }
+
+    fn last_duration(list: &str) -> &str {
+        let entry = list
+            .lines()
+            .rev()
+            .find(|line| line.starts_with("duration "));
+        entry.unwrap().trim_start_matches("duration ")
+    }
+
+    #[test]
+    fn the_last_frame_is_held_until_the_clip_ends() {
+        let list = Encoder::frame_list(&two_frames(), Some(1500.0));
+        assert_eq!(last_duration(&list), "1.400");
+    }
+
+    #[test]
+    fn the_last_frame_keeps_the_default_hold_without_an_end_or_before_it() {
+        assert_eq!(
+            last_duration(&Encoder::frame_list(&two_frames(), None)),
+            "0.100"
+        );
+        // An end earlier than the default hold must not shorten the clip.
+        let list = Encoder::frame_list(&two_frames(), Some(120.0));
+        assert_eq!(last_duration(&list), "0.100");
     }
 
     #[test]
@@ -193,7 +238,7 @@ mod tests {
             .collect();
         let list = dir.join(FRAME_LIST);
         let mp4 = dir.join("clip.mp4");
-        fs::write(&list, Encoder::frame_list(&frames)).unwrap();
+        fs::write(&list, Encoder::frame_list(&frames, None)).unwrap();
 
         let status = Encoder::command(&list, &mp4).status().unwrap();
         assert!(status.success(), "ffmpeg exited with {status}");

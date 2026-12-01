@@ -11,6 +11,8 @@ use std::process::Command;
 
 const VIEWPORT_HEIGHT: u32 = 600;
 const PNG_IHDR_HEIGHT_OFFSET: usize = 20;
+/// How long the static-tail test records a page that never changes.
+const STATIC_TAIL_MS: u64 = 800;
 
 const HTML: &str = r#"<!doctype html>
 <html>
@@ -664,6 +666,81 @@ async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
             .any(|warning| warning.contains("idle-clip") && warning.contains("below requested")),
         "expected low-FPS warning in bundle.warnings, got {:?}",
         bundle.warnings
+    );
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[tokio::test]
+async fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+    if Command::new("ffprobe").arg("-version").output().is_err() {
+        return;
+    }
+
+    let (url, _srv) = serve_html();
+    let out = std::env::temp_dir().join("rupicola-cdp-static-tail-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
+    env.warmup_ms = 0;
+    env.network_policy = NetworkPolicy::Unrestricted;
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Visible {
+                    target_id: "css=#toggle".to_owned(),
+                },
+            },
+            Step::StartRecording,
+            Step::Wait {
+                condition: WaitCondition::Delay { ms: STATIC_TAIL_MS },
+            },
+            Step::StopRecording {
+                id: "static-tail".to_owned(),
+            },
+        ],
+        allow_degraded: false,
+    };
+
+    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(&bundle.clips[0].mp4)
+        .output()
+        .unwrap();
+    assert!(
+        probe.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let seconds: f64 = String::from_utf8(probe.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // The page is static, so the browser sends a first frame and then nothing. The clip
+    // must still last about as long as the recording, not just one default hold.
+    #[allow(clippy::cast_precision_loss)]
+    let wanted = STATIC_TAIL_MS as f64 / 1000.0 * 0.8;
+    assert!(
+        seconds >= wanted,
+        "expected a clip of at least {wanted:.2} s for a {STATIC_TAIL_MS} ms recording, got {seconds:.2} s"
     );
     let _ = std::fs::remove_dir_all(&out);
 }
