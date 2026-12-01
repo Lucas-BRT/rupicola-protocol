@@ -54,6 +54,9 @@ pub(crate) mod flavour {
     const AWAIT_PROMISE_GRACE_MS: u64 = 2000;
     /// Milliseconds a step may take when the plan names no limit.
     const DEFAULT_TIMEOUT_MS: u64 = 10_000;
+    /// Milliseconds a browser that is still starting gets to open and load its first page when
+    /// the plan names no limit; a cold Chromium on a busy machine can take over ten seconds.
+    const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 60_000;
     /// The browser's helper processes keep writing to its profile for a moment after it is
     /// stopped, so removing the profile is tried again this many times, this far apart.
     const PROFILE_REMOVE_ATTEMPTS: u32 = 20;
@@ -151,6 +154,7 @@ pub(crate) mod flavour {
                 profile,
                 tree: environment.ui_tree != UiTreeMode::Off,
                 timeout_ms: environment.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+                startup_timeout_ms: environment.timeout_ms.unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS),
                 settle_ms: environment.settle_ms.unwrap_or(0),
                 network_policy: environment.network_policy,
                 frame_interval_ms: environment
@@ -223,6 +227,8 @@ pub(crate) mod flavour {
         /// Whether the plan wants the page's tree with each screenshot.
         tree: bool,
         timeout_ms: u64,
+        /// How long the browser gets to answer while it is still starting.
+        startup_timeout_ms: u64,
         settle_ms: u64,
         network_policy: NetworkPolicy,
         frame_interval_ms: u64,
@@ -640,19 +646,22 @@ pub(crate) mod flavour {
 
         /// Attaches to a page, shows it as `environment` says, and loads `url` into it.
         async fn open(&mut self, url: &str, environment: &Environment) -> Result<(), CaptureError> {
+            let startup = self.startup_timeout_ms;
             let created = self
-                .request(
+                .request_within(
                     false,
                     "Target.createTarget",
                     json!({ "url": "about:blank" }),
+                    startup,
                 )
                 .await?;
             let target = Self::text(&created, "targetId")?;
             let attached = self
-                .request(
+                .request_within(
                     false,
                     "Target.attachToTarget",
                     json!({ "targetId": target, "flatten": true }),
+                    startup,
                 )
                 .await?;
             self.session_id = Self::text(&attached, "sessionId")?;
@@ -706,7 +715,7 @@ pub(crate) mod flavour {
                 .await?;
             }
             let navigated = self
-                .request(true, "Page.navigate", json!({ "url": url }))
+                .request_within(true, "Page.navigate", json!({ "url": url }), startup)
                 .await?;
             if let Some(why) = navigated.get("errorText").and_then(Value::as_str) {
                 return Err(CaptureError::target(format!("{url} did not load: {why}")));
