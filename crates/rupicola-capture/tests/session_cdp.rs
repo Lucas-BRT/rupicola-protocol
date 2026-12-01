@@ -530,6 +530,81 @@ async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions(
     let _ = std::fs::remove_dir_all(&out);
 }
 
+/// A page that animates all the time and shows `ready` after 1.2 s.
+const ANIMATED_THEN_READY_HTML: &str = r#"<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    #box { width: 40px; height: 40px; background: red; animation: slide 1s linear infinite alternate; }
+    @keyframes slide { to { transform: translateX(400px); } }
+  </style>
+</head>
+<body>
+  <div id="box"></div>
+  <div id="status">loading</div>
+  <script>setTimeout(() => { document.getElementById('status').textContent = 'ready'; }, 1200);</script>
+</body>
+</html>"#;
+
+#[tokio::test]
+async fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return;
+    }
+
+    let (url, _srv) = serve_page(ANIMATED_THEN_READY_HTML);
+    let out = std::env::temp_dir().join("rupicola-cdp-wait-for-frames-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
+    env.warmup_ms = 0;
+    env.network_policy = NetworkPolicy::Unrestricted;
+    env.frame_interval_ms = Some(16);
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::StartRecording,
+            Step::Wait {
+                condition: WaitCondition::Text {
+                    text: "ready".to_owned(),
+                },
+            },
+            Step::StopRecording {
+                id: "wait-for-text".to_owned(),
+            },
+        ],
+        allow_degraded: false,
+    };
+
+    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let telemetry = bundle.clips[0]
+        .telemetry
+        .as_ref()
+        .expect("CDP clip should include frame telemetry");
+    // Polling for the text takes about a second. Frames must keep being read and
+    // acknowledged meanwhile, so the animation is sampled at its own rate, not at the
+    // polling rate (about 10 per second).
+    assert!(
+        telemetry.raw_frames >= 40,
+        "expected >= 40 compositor frames while waiting for text, got {telemetry:?}"
+    );
+    assert!(
+        telemetry.max_raw_gap_ms.is_some_and(|gap| gap <= 80.0),
+        "expected no stall while waiting for text (max_raw_gap_ms <= 80.0), got {telemetry:?}"
+    );
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 #[tokio::test]
 async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     let Some(backend) = browser().await else {
