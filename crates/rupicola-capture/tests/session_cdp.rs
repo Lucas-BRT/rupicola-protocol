@@ -403,6 +403,9 @@ async fn cdp_supports_actions_wait_and_full_page_without_playwright() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
+/// At most one in this many raw frames may be dropped by the recording throttle.
+const MAX_JITTER_DROP_DIVISOR: usize = 10;
+
 #[tokio::test]
 async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
     let Some(backend) = CdpBackend::discover().await else {
@@ -486,9 +489,16 @@ async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions(
         "expected ffprobe frame count ({frames}) to match encoded_frames ({})",
         telemetry.encoded_frames
     );
+    // Compositor timestamp jitter can put two frames closer than the interval, so a few
+    // drops are expected. A broken throttle drops about every other frame.
+    assert!(
+        telemetry.dropped_frames * MAX_JITTER_DROP_DIVISOR <= telemetry.raw_frames,
+        "too many 60 Hz compositor frames dropped at interval_ms=16, telemetry: {telemetry:?}"
+    );
     assert_eq!(
-        telemetry.dropped_frames, 0,
-        "60 Hz compositor frames should not be dropped at interval_ms=16, telemetry: {telemetry:?}"
+        telemetry.raw_frames,
+        telemetry.dropped_frames + telemetry.encoded_frames,
+        "every raw frame should be either encoded or dropped, telemetry: {telemetry:?}"
     );
     assert!(
         telemetry.raw_frames >= 45 && frames >= 45,
