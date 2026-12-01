@@ -49,6 +49,9 @@ pub(crate) mod flavour {
     const SETTLE_STABLE_FRAMES: u32 = 3;
     const SETTLE_LIMIT_MS: u64 = 600;
     const VIEW_TRANSITION_SETTLE_LIMIT_MS: u64 = 1500;
+    /// Extra time a command that awaits a page script gets on top of the step timeout, so the
+    /// page's own settle limits cannot trip a short step timeout.
+    const AWAIT_PROMISE_GRACE_MS: u64 = 2000;
     /// Milliseconds a step may take when the plan names no limit.
     const DEFAULT_TIMEOUT_MS: u64 = 10_000;
     /// The browser's helper processes keep writing to its profile for a moment after it is
@@ -246,23 +249,6 @@ pub(crate) mod flavour {
             }
         }
 
-        async fn read_raw(&mut self) -> Result<Option<Vec<u8>>, CaptureError> {
-            #[cfg(unix)]
-            {
-                self.child
-                    .read_message(MESSAGE_END)
-                    .await
-                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
-            }
-            #[cfg(not(unix))]
-            {
-                self.ws
-                    .read_message()
-                    .await
-                    .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))
-            }
-        }
-
         async fn read_raw_timeout(
             &mut self,
             timeout: Duration,
@@ -363,12 +349,34 @@ pub(crate) mod flavour {
             method: &str,
             params: Value,
         ) -> Result<Value, CaptureError> {
+            self.request_within(to_page, method, params, self.timeout_ms)
+                .await
+        }
+
+        /// Like [`Self::request`], but gives the browser `timeout_ms` to reply. A browser that
+        /// stays silent is a target error, so one stalled command cannot hang the capture.
+        async fn request_within(
+            &mut self,
+            to_page: bool,
+            method: &str,
+            params: Value,
+            timeout_ms: u64,
+        ) -> Result<Value, CaptureError> {
             let id = self.send_only(to_page, method, params).await?;
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
             loop {
-                let raw = self
-                    .read_raw()
-                    .await?
-                    .ok_or_else(|| CaptureError::environment("the browser exited"))?;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let raw = match self.read_raw_timeout(remaining).await? {
+                    ReadMessage::Message(raw) => raw,
+                    ReadMessage::Timeout => {
+                        return Err(CaptureError::target(format!(
+                            "{method} timed out after {timeout_ms} ms"
+                        )));
+                    }
+                    ReadMessage::Eof => {
+                        return Err(CaptureError::environment("the browser exited"));
+                    }
+                };
                 let maybe_reply = self.handle_incoming(&raw, Some(id)).await?;
                 let Some(reply) = maybe_reply else {
                     continue;
@@ -459,8 +467,14 @@ pub(crate) mod flavour {
             expression: &str,
             await_promise: bool,
         ) -> Result<Value, CaptureError> {
+            // An awaited script may legitimately run as long as the page's own settle limits.
+            let timeout_ms = if await_promise {
+                self.timeout_ms.saturating_add(AWAIT_PROMISE_GRACE_MS)
+            } else {
+                self.timeout_ms
+            };
             let result = self
-                .request(
+                .request_within(
                     true,
                     "Runtime.evaluate",
                     json!({
@@ -468,6 +482,7 @@ pub(crate) mod flavour {
                         "returnByValue": true,
                         "awaitPromise": await_promise
                     }),
+                    timeout_ms,
                 )
                 .await?;
             if let Some(exception) = result.get("exceptionDetails") {
@@ -727,18 +742,6 @@ pub(crate) mod flavour {
             Ok(DomTree::finish(tree))
         }
 
-        #[maybe_async_cfg::only_if(sync)]
-        fn on_wait_timeout(&mut self) -> Result<(), CaptureError> {
-            self.request(true, "Runtime.evaluate", json!({"expression": "void 0"}))
-                .map(|_| ())
-        }
-
-        #[maybe_async_cfg::only_if(async)]
-        #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-        async fn on_wait_timeout(&mut self) -> Result<(), CaptureError> {
-            Ok(())
-        }
-
         /// Waits while servicing CDP so screencast frames are acknowledged immediately on arrival.
         async fn wait_ms(&mut self, ms: u64) -> Result<(), CaptureError> {
             if self.recording.is_none() {
@@ -756,9 +759,8 @@ pub(crate) mod flavour {
                     ReadMessage::Message(raw) => {
                         let _ = self.handle_incoming(&raw, None).await?;
                     }
-                    ReadMessage::Timeout => {
-                        self.on_wait_timeout().await?;
-                    }
+                    // The deadline has passed; the loop ends.
+                    ReadMessage::Timeout => {}
                     ReadMessage::Eof => {
                         return Err(CaptureError::environment("the browser exited"));
                     }

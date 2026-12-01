@@ -122,7 +122,9 @@ pub struct Environment {
     #[serde(default)]
     pub settle_ms: Option<u64>,
     /// Longest the target gets for one step, in milliseconds; the backend's own limit when
-    /// unset.
+    /// unset. The CDP backend also gives each command to the browser this long to reply
+    /// (more for a command that awaits a page script), so a browser that stops answering
+    /// fails the capture with a target error instead of hanging it.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// Milliseconds between the frames of a recording; the backend's own rate when unset.

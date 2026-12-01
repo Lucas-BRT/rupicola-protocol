@@ -3,23 +3,34 @@
 
 use crate::backend::tool::Tool;
 use crate::session::CaptureError;
-use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::io::{self, BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-/// Maximum sleep slice when polling a blocking child pipe during recording waits.
-const SYNC_READ_POLL_MS: u64 = 4;
+/// What a reader thread hands over: a message, the end of the stream, or a read error.
+type Delivery = io::Result<Option<Vec<u8>>>;
 
 /// Result of reading a delimited message from a child process with a timeout.
 pub(crate) enum ReadMessage {
-    #[allow(dead_code)]
     Message(Vec<u8>),
     Timeout,
-    #[allow(dead_code)]
     Eof,
+}
+
+/// Reads up to the next `delimiter`, without it; `None` at the end of the stream.
+fn read_delimited(stdout: &mut impl BufRead, delimiter: u8) -> Delivery {
+    let mut message = Vec::new();
+    if stdout.read_until(delimiter, &mut message)? == 0 {
+        return Ok(None);
+    }
+    if message.last() == Some(&delimiter) {
+        message.pop();
+    }
+    Ok(Some(message))
 }
 
 /// A process started for a session, with the pipes its command asked for. It is killed
@@ -29,6 +40,8 @@ pub(crate) struct Child {
     stdin: Option<std::process::ChildStdin>,
     stdout: Option<BufReader<std::process::ChildStdout>>,
     stderr: Option<BufReader<std::process::ChildStderr>>,
+    /// Messages from a thread that owns `stdout`, once a timed read has asked for one.
+    pump: Option<Receiver<Delivery>>,
 }
 
 impl Child {
@@ -64,30 +77,55 @@ impl Child {
 
     /// Reads what the process wrote up to the next `delimiter`, without it; `None` at the end
     /// of the stream.
+    #[allow(dead_code)]
     pub(crate) fn read_message(&mut self, delimiter: u8) -> io::Result<Option<Vec<u8>>> {
+        if let Some(pump) = &self.pump {
+            return pump.recv().unwrap_or(Ok(None));
+        }
         let stdout = self
             .stdout
             .as_mut()
             .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        let mut message = Vec::new();
-        if stdout.read_until(delimiter, &mut message)? == 0 {
-            return Ok(None);
-        }
-        if message.last() == Some(&delimiter) {
-            message.pop();
-        }
-        Ok(Some(message))
+        read_delimited(stdout, delimiter)
     }
 
-    /// Sleeps briefly and reports [`ReadMessage::Timeout`] so the blocking runtime can poll CDP.
-    #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
+    /// Reads one `delimiter`-terminated message, returning [`ReadMessage::Timeout`] if `timeout`
+    /// elapses first.
+    ///
+    /// A blocking pipe cannot be read with a deadline, so the first call hands `stdout` to a
+    /// thread that reads messages for the rest of the child's life; it ends when the child does.
+    /// Use the same `delimiter` on every call.
     pub(crate) fn read_message_timeout(
         &mut self,
-        _delimiter: u8,
+        delimiter: u8,
         timeout: Duration,
     ) -> io::Result<ReadMessage> {
-        thread::sleep(timeout.min(Duration::from_millis(SYNC_READ_POLL_MS)));
-        Ok(ReadMessage::Timeout)
+        if self.pump.is_none() {
+            let mut stdout = self
+                .stdout
+                .take()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+            let (deliver, pump) = mpsc::channel();
+            thread::spawn(move || {
+                loop {
+                    let delivery = read_delimited(&mut stdout, delimiter);
+                    let last = !matches!(delivery, Ok(Some(_)));
+                    if deliver.send(delivery).is_err() || last {
+                        break;
+                    }
+                }
+            });
+            self.pump = Some(pump);
+        }
+        let Some(pump) = &self.pump else {
+            return Ok(ReadMessage::Eof);
+        };
+        match pump.recv_timeout(timeout) {
+            Ok(Ok(Some(message))) => Ok(ReadMessage::Message(message)),
+            Ok(Ok(None)) | Err(RecvTimeoutError::Disconnected) => Ok(ReadMessage::Eof),
+            Ok(Err(error)) => Err(error),
+            Err(RecvTimeoutError::Timeout) => Ok(ReadMessage::Timeout),
+        }
     }
 
     /// Reads one line from the process's stdout; `None` at the end of the stream.
@@ -128,6 +166,7 @@ impl Runtime {
             stdin: inner.stdin.take(),
             stdout: inner.stdout.take().map(BufReader::new),
             stderr: inner.stderr.take().map(BufReader::new),
+            pump: None,
             inner,
         })
     }
@@ -288,5 +327,57 @@ impl TcpConnection {
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A shell that writes `a`, `b`, a pause, then `c`, each ended by a NUL byte.
+    fn slow_writer() -> Command {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", r"printf 'a\0b\0'; sleep 0.4; printf 'c\0'"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        command
+    }
+
+    fn message(read: ReadMessage) -> Option<Vec<u8>> {
+        match read {
+            ReadMessage::Message(bytes) => Some(bytes),
+            ReadMessage::Timeout | ReadMessage::Eof => None,
+        }
+    }
+
+    #[test]
+    fn timed_reads_return_messages_then_time_out_then_end() {
+        let mut child = Runtime::spawn(slow_writer()).unwrap();
+        let wait = Duration::from_secs(5);
+        assert_eq!(
+            message(child.read_message_timeout(0, wait).unwrap()),
+            Some(b"a".to_vec())
+        );
+        assert_eq!(
+            message(child.read_message_timeout(0, wait).unwrap()),
+            Some(b"b".to_vec())
+        );
+        // `c` is 400 ms away, so a short wait must give up without losing it.
+        assert!(matches!(
+            child
+                .read_message_timeout(0, Duration::from_millis(50))
+                .unwrap(),
+            ReadMessage::Timeout
+        ));
+        assert_eq!(
+            message(child.read_message_timeout(0, wait).unwrap()),
+            Some(b"c".to_vec())
+        );
+        assert!(matches!(
+            child.read_message_timeout(0, wait).unwrap(),
+            ReadMessage::Eof
+        ));
+        assert_eq!(child.read_message(0).unwrap(), None);
     }
 }
