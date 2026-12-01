@@ -59,11 +59,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install ffmpeg
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
-      - name: Install ffmpeg
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg --version=9.0.2 --no-progress -y
+        if: runner.os != 'macOS'
+        shell: bash
+        run: bash .github/scripts/install-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
       - name: Use the runner's Chrome for the CDP tests
         if: runner.os == 'Windows'
         shell: pwsh
