@@ -607,6 +607,91 @@ async fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
+/// A form that reports what the keyboard did to it in `#status`.
+const KEYBOARD_HTML: &str = r#"<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>CDP keyboard</title></head>
+<body>
+  <form id="form">
+    <input id="first" onfocus="say('focus:first')" oninput="say('typed:' + this.value)">
+    <input id="second" onfocus="say('focus:second')">
+    <button type="submit">Go</button>
+  </form>
+  <div id="status">idle</div>
+  <script>
+    function say(text) { document.getElementById('status').textContent = text; }
+    document.getElementById('form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      say('submitted');
+    });
+  </script>
+</body>
+</html>"#;
+
+fn press(key: &str) -> Step {
+    Step::Action {
+        action: UiAction::PressKey {
+            key: key.to_owned(),
+            modifiers: Vec::new(),
+        },
+    }
+}
+
+fn expect_text(text: &str) -> Step {
+    Step::Wait {
+        condition: WaitCondition::Text {
+            text: text.to_owned(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn cdp_key_presses_type_move_focus_and_submit() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+
+    let (url, _srv) = serve_page(KEYBOARD_HTML);
+    let out = std::env::temp_dir().join("rupicola-cdp-keyboard-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
+    env.warmup_ms = 0;
+    env.network_policy = NetworkPolicy::Unrestricted;
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::Action {
+                action: UiAction::Click {
+                    target_id: "css=#first".to_owned(),
+                },
+            },
+            expect_text("focus:first"),
+            // A printable key must type its character.
+            press("x"),
+            expect_text("typed:x"),
+            // Tab must move the focus on.
+            press("Tab"),
+            expect_text("focus:second"),
+            // Enter must submit the form.
+            press("Enter"),
+            expect_text("submitted"),
+        ],
+        allow_degraded: false,
+    };
+
+    run_plan(&backend, &plan, &out)
+        .await
+        .expect("typing, Tab and Enter should each have their effect");
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 #[tokio::test]
 async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     let Some(backend) = browser().await else {
