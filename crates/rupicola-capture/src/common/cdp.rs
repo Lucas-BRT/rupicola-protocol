@@ -23,6 +23,7 @@ pub(crate) mod flavour {
     use crate::backend::web_driver::Frame;
     #[cfg(not(unix))]
     use crate::common::cdp_ws::flavour::{WsClient, wait_for_devtools_url};
+    use crate::common::keys::{KeyPress, SHIFT};
     use crate::common::rt::{Child, ReadMessage, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
@@ -823,18 +824,12 @@ pub(crate) mod flavour {
                 }
                 UiAction::PressKey { key, modifiers } => {
                     let mods = Self::modifier_mask(modifiers);
-                    self.request(
-                        true,
-                        "Input.dispatchKeyEvent",
-                        json!({ "type": "keyDown", "key": key, "modifiers": mods }),
-                    )
-                    .await?;
-                    self.request(
-                        true,
-                        "Input.dispatchKeyEvent",
-                        json!({ "type": "keyUp", "key": key, "modifiers": mods }),
-                    )
-                    .await?;
+                    let press = KeyPress::parse(key, mods & SHIFT != 0)
+                        .ok_or_else(|| CaptureError::target(format!("`{key}` is not a key")))?;
+                    self.request(true, "Input.dispatchKeyEvent", press.down(mods))
+                        .await?;
+                    self.request(true, "Input.dispatchKeyEvent", press.up(mods))
+                        .await?;
                 }
                 UiAction::Scroll { target_id, dx, dy } => {
                     if let Some(target_id) = target_id {
