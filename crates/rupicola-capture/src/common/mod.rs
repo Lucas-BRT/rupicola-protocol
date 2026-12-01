@@ -9,6 +9,8 @@ pub(crate) mod cdp;
 pub(crate) mod cdp_ws;
 #[cfg(unix)]
 pub(crate) mod gtk_broadway;
+#[cfg(any(feature = "sync", feature = "async"))]
+pub(crate) mod keys;
 #[cfg(unix)]
 pub(crate) mod linux_wayland;
 #[cfg(unix)]
