@@ -23,7 +23,6 @@ pub(crate) struct Child {
     inner: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
     stdout: Option<BufReader<tokio::process::ChildStdout>>,
-    stderr: Option<BufReader<tokio::process::ChildStderr>>,
     read_buf: Vec<u8>,
 }
 
@@ -35,6 +34,12 @@ impl Child {
 
     pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.inner.wait().await
+    }
+
+    /// Whether the process has already ended.
+    #[cfg_attr(unix, allow(dead_code))]
+    pub(crate) fn has_exited(&mut self) -> bool {
+        matches!(self.inner.try_wait(), Ok(Some(_)))
     }
 
     /// Whether both stdin and stdout are piped.
@@ -98,17 +103,6 @@ impl Child {
         let mut line = String::new();
         Ok((stdout.read_line(&mut line).await? > 0).then_some(line))
     }
-
-    /// Reads one line from the process's stderr; `None` at the end of the stream.
-    #[allow(dead_code)]
-    pub(crate) async fn read_stderr_line(&mut self) -> io::Result<Option<String>> {
-        let stderr = self
-            .stderr
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        let mut line = String::new();
-        Ok((stderr.read_line(&mut line).await? > 0).then_some(line))
-    }
 }
 
 /// A std command, ready to run on tokio and to be killed when dropped.
@@ -127,7 +121,6 @@ impl Runtime {
         Ok(Child {
             stdin: inner.stdin.take(),
             stdout: inner.stdout.take().map(BufReader::new),
-            stderr: inner.stderr.take().map(BufReader::new),
             read_buf: Vec::new(),
             inner,
         })
