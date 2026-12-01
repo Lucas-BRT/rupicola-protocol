@@ -177,7 +177,7 @@ pub(crate) mod flavour {
 
         /// Encodes `frames` into `mp4`, holding each until the next was taken.
         async fn encode(frames: &[Frame], mp4: &Path, list: &Path) -> Result<(), CaptureError> {
-            Runtime::write(list, Encoder::frame_list(frames).as_bytes())
+            Runtime::write(list, Encoder::frame_list(frames, None).as_bytes())
                 .await
                 .map_err(|e| CaptureError::environment(format!("write the frame list: {e}")))?;
             let status = Runtime::status(Encoder::command(list, mp4))

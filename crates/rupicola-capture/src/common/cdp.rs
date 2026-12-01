@@ -184,6 +184,8 @@ pub(crate) mod flavour {
         dir: PathBuf,
         started: Instant,
         browser_started: Option<f64>,
+        /// When the first frame arrived, which is `browser_started` on this machine's clock.
+        first_arrival: Option<Instant>,
         last_kept_ms: Option<f64>,
         last_raw_ms: Option<f64>,
         max_raw_gap_ms: Option<f64>,
@@ -400,6 +402,7 @@ pub(crate) mod flavour {
                 .pointer("/metadata/timestamp")
                 .and_then(Value::as_f64);
             let elapsed_ms = if let Some(timestamp) = timestamp {
+                recording.first_arrival.get_or_insert(arrival);
                 let started = *recording.browser_started.get_or_insert(timestamp);
                 (timestamp - started).max(0.0) * MS_PER_SECOND
             } else {
@@ -757,9 +760,15 @@ pub(crate) mod flavour {
             Ok(())
         }
 
-        /// Encodes `frames` into `mp4`, holding each until the next was taken.
-        async fn encode(frames: &[Frame], mp4: &Path, list: &Path) -> Result<(), CaptureError> {
-            Runtime::write(list, Encoder::frame_list(frames).as_bytes())
+        /// Encodes `frames` into `mp4`, holding each until the next was taken and the last
+        /// until the recording stopped at `end_ms`.
+        async fn encode(
+            frames: &[Frame],
+            end_ms: f64,
+            mp4: &Path,
+            list: &Path,
+        ) -> Result<(), CaptureError> {
+            Runtime::write(list, Encoder::frame_list(frames, Some(end_ms)).as_bytes())
                 .await
                 .map_err(|e| CaptureError::environment(format!("write the frame list: {e}")))?;
             let status = Runtime::status(Encoder::command(list, mp4))
@@ -918,6 +927,7 @@ pub(crate) mod flavour {
                 dir,
                 started: Instant::now(),
                 browser_started: None,
+                first_arrival: None,
                 last_kept_ms: None,
                 last_raw_ms: None,
                 max_raw_gap_ms: None,
@@ -958,8 +968,12 @@ pub(crate) mod flavour {
                 return Err(CaptureError::target(NO_FRAMES));
             }
             let duration_ms = rec.started.elapsed().as_secs_f64() * MS_PER_SECOND;
+            // Frame times count from the first frame, so the clip ends that long after it.
+            let end_ms = rec.first_arrival.map_or(duration_ms, |first| {
+                first.elapsed().as_secs_f64() * MS_PER_SECOND
+            });
             let list = rec.dir.join(FRAME_LIST);
-            let encoded = Self::encode(&rec.frames, &mp4, &list).await;
+            let encoded = Self::encode(&rec.frames, end_ms, &mp4, &list).await;
             let _ = Runtime::remove_dir_all(&rec.dir).await;
             encoded?;
             #[allow(clippy::cast_precision_loss)]
