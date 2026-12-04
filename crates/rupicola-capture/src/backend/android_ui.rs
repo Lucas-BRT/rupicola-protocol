@@ -221,14 +221,19 @@ impl AndroidDump {
         }
     }
 
-    /// The first package named in `node` or below it.
-    fn package(node: &Node) -> Option<String> {
-        let own = node.text("package");
-        if own.is_empty() {
-            node.children.iter().find_map(Self::package)
-        } else {
-            Some(own.to_owned())
+    /// The first package named in `node` or below it (iterative depth-first search).
+    fn package(root: &Node) -> Option<String> {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            let own = node.text("package");
+            if !own.is_empty() {
+                return Some(own.to_owned());
+            }
+            for child in node.children.iter().rev() {
+                stack.push(child);
+            }
         }
+        None
     }
 
     /// `node` as a widget. `path` is where it sits in the tree, which names it when Android
@@ -621,5 +626,34 @@ mod tests {
         assert_eq!(png_size(&png), Some([1080, 2400]));
         assert_eq!(png_size(&png[..10]), None);
         assert_eq!(png_size(b"not a png at all, not at all, no"), None);
+    }
+
+    #[test]
+    fn deeply_nested_android_xml_parses_without_stack_overflow() {
+        use std::fmt::Write as _;
+        const DEPTH: usize = 256;
+        let mut xml = String::from("<hierarchy>");
+        for i in 0..DEPTH {
+            let _ = write!(
+                xml,
+                r#"<node class="android.widget.FrameLayout" package="com.example.deep" resource-id="n{i}" bounds="[0,0][100,100]">"#
+            );
+        }
+        xml.push_str(
+            r#"<node class="android.widget.Button" package="com.example.deep" resource-id="leaf" text="OK" bounds="[10,10][90,50]"/>"#,
+        );
+        for _ in 0..DEPTH {
+            xml.push_str("</node>");
+        }
+        xml.push_str("</hierarchy>");
+
+        let dump = AndroidDump::parse(&xml).unwrap();
+        let snap = dump.into_snapshot([100, 100], 160, 0);
+        assert_eq!(snap.app_id, "com.example.deep");
+        assert!(snap.find_by_id("leaf").is_some());
+        assert_eq!(
+            snap.find_by_label("OK").map(|n| n.id.as_str()),
+            Some("leaf")
+        );
     }
 }
