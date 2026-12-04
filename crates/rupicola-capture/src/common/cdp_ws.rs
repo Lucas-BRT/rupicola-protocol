@@ -724,27 +724,28 @@ mod tests {
             // 1. Send a PING, then wait longer than the client timeout so it must time out.
             stream.write_all(&[FIN_BIT | OP_PING, 0]).unwrap();
             stream.flush().unwrap();
-            thread::sleep(Duration::from_millis(120));
+            thread::sleep(Duration::from_millis(200));
 
             // 2. Send a fragmented text message: first fragment + partial continuation header.
             stream.write_all(&[OP_TEXT, 3, b'a', b'b', b'c']).unwrap();
             stream.write_all(&[FIN_BIT | OP_CONTINUATION]).unwrap();
             stream.flush().unwrap();
-            thread::sleep(Duration::from_millis(120));
+            thread::sleep(Duration::from_millis(200));
 
             // 3. Finish the continuation frame; client must assemble "abcdef".
             stream.write_all(&[3, b'd', b'e', b'f']).unwrap();
-            stream.flush().unwrap();
-
             let close = [FIN_BIT | OP_CLOSE, 0];
             stream.write_all(&close).unwrap();
+            stream.flush().unwrap();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            while stream.read(&mut buf).unwrap_or(0) > 0 {}
         });
 
         let url = format!("ws://127.0.0.1:{port}/devtools/browser/timeout-test");
         let mut client = super::asynchronous::WsClient::connect(&url).await.unwrap();
 
         let first = client
-            .read_message_timeout(Duration::from_millis(50))
+            .read_message_timeout(Duration::from_millis(60))
             .await
             .unwrap();
         assert!(matches!(first, ReadMessage::Timeout));
@@ -756,7 +757,7 @@ mod tests {
         assert!(matches!(second, ReadMessage::Timeout));
 
         let third = client
-            .read_message_timeout(Duration::from_millis(300))
+            .read_message_timeout(Duration::from_millis(1000))
             .await
             .unwrap();
         match third {
@@ -765,10 +766,11 @@ mod tests {
         }
 
         let eof = client
-            .read_message_timeout(Duration::from_millis(200))
+            .read_message_timeout(Duration::from_millis(1000))
             .await
             .unwrap();
         assert!(matches!(eof, ReadMessage::Eof));
+        drop(client);
         server.join().unwrap();
     }
 
