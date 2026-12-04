@@ -25,7 +25,7 @@ mod flavour {
         flavour::{AndroidAdbBackend, run_plan},
         session::{Environment, Plan, Step, Target, UiTreeMode},
     };
-    use rupicola_protocol::{SnapshotSource, ToolkitKind, UiSnapshot, WidgetNode};
+    use rupicola_protocol::{CoordinateSpace, SnapshotSource, ToolkitKind, UiSnapshot, WidgetNode};
     use std::{
         fs,
         process::Command,
@@ -142,5 +142,51 @@ mod flavour {
         assert_eq!(capture(UiTreeMode::Off).await.0, None);
         let (full, _) = capture(UiTreeMode::Full).await;
         assert!(full.is_some());
+    }
+
+    #[sync_test]
+    #[async_test]
+    #[allow(
+        clippy::await_holding_lock,
+        reason = "holding the lock across the capture is how the device is shared one test at a time"
+    )]
+    async fn android_reports_effective_env_screen_space_and_som_overlay() {
+        if !device_attached() {
+            return;
+        }
+        let _device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
+        let out = crate::support::out_dir(&format!("android-{TAG}-som"));
+        let mut p = plan(UiTreeMode::Structure);
+        p.environment.som = true;
+        let backend = AndroidAdbBackend::default();
+        let bundle = run_plan(&backend, &p, &out).await.unwrap();
+
+        let effective = bundle
+            .effective_environment
+            .as_ref()
+            .expect("Android backend must report EffectiveEnvironment");
+        assert_eq!(effective.backend, "mobile-android-adb");
+        assert_eq!(effective.platform, "android");
+        assert_eq!(effective.renderer.as_deref(), Some("uiautomator"));
+        assert!(effective.scale > 0.0);
+
+        let checkpoint = &bundle.checkpoints[0];
+        let snap = checkpoint.snapshot.as_ref().expect("a view hierarchy");
+        assert_eq!(snap.coordinate_space, CoordinateSpace::Screen);
+        assert_eq!(snap.effective_scale_factor, Some(snap.scale_factor));
+        assert_eq!(effective.viewport, snap.viewport);
+        if let Some(ref marks) = checkpoint.som_marks {
+            assert!(
+                marks.marks.iter().all(|m| m.label.is_none()),
+                "Structure mode must not leak labels into SomIndex"
+            );
+            let som_png = checkpoint
+                .som_png
+                .as_ref()
+                .expect("non-empty SomIndex must render a .som.png");
+            assert!(som_png.is_file());
+            assert!(fs::metadata(som_png).unwrap().len() > 0);
+        }
+        crate::support::finish(&out);
     }
 }
