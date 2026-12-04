@@ -9,7 +9,9 @@
 pub use crate::backend::{AndroidAdbBackend, CdpBackend, WebBackend};
 #[cfg(unix)]
 pub use crate::backend::{GtkBroadwayBackend, LinuxWaylandBackend, LinuxX11Backend};
-pub use crate::common::annotate::asynchronous::{annotate_png, annotate_video, mp4_to_gif};
+pub use crate::common::annotate::asynchronous::{
+    annotate_png, annotate_som_png, annotate_video, mp4_to_gif,
+};
 pub use crate::common::cdp::asynchronous::CdpDiscovery;
 pub use crate::common::probe::asynchronous::probe_environment;
 pub use crate::common::runner::asynchronous::run_plan;

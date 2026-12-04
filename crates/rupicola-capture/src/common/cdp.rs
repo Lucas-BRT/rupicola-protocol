@@ -149,7 +149,7 @@ pub(crate) mod flavour {
                 next_id: 0,
                 artifacts: Artifacts::new(out),
                 profile,
-                tree: environment.ui_tree != UiTreeMode::Off,
+                tree: environment.ui_tree != UiTreeMode::Off || environment.som,
                 timeout_ms: environment.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
                 startup_timeout_ms,
                 settle_ms: environment.settle_ms.unwrap_or(0),
@@ -618,6 +618,8 @@ pub(crate) mod flavour {
                 id: id.to_owned(),
                 png,
                 snapshot,
+                som_png: None,
+                som_marks: None,
             })
         }
 

@@ -6,7 +6,7 @@
 //! launches once however many checkpoints are taken. The traits that run a plan live in
 //! [`crate::sync`] (blocking).
 
-use rupicola_protocol::UiSnapshot;
+use rupicola_protocol::{SomIndex, UiSnapshot};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -86,6 +86,8 @@ pub enum UiTreeMode {
     Off,
     /// The layout: kinds, bounds and states, with no titles, labels or values.
     Structure,
+    /// Interactive widgets only: prunes empty containers and non-interactive noise.
+    Interactive,
     /// The whole tree, with its text.
     Full,
 }
@@ -97,6 +99,7 @@ impl UiTreeMode {
         match self {
             Self::Off => None,
             Self::Structure => snapshot.map(|tree| tree.without_text()),
+            Self::Interactive => snapshot.map(|tree| tree.prune_non_interactive()),
             Self::Full => snapshot,
         }
     }
@@ -134,6 +137,9 @@ pub struct Environment {
     /// Whether checkpoints keep the UI tree, and how much of it.
     #[serde(default)]
     pub ui_tree: UiTreeMode,
+    /// Whether checkpoints also emit a Set-of-Mark (`SoM`) overlay PNG and `mark_id -> node_id` index.
+    #[serde(default)]
+    pub som: bool,
     /// Network access policy enforced on web capture targets and subresources.
     #[serde(default)]
     pub network_policy: NetworkPolicy,
@@ -154,6 +160,7 @@ impl Environment {
             timeout_ms: None,
             frame_interval_ms: None,
             ui_tree: UiTreeMode::Off,
+            som: false,
             network_policy: NetworkPolicy::Unrestricted,
         }
     }
@@ -196,6 +203,12 @@ pub struct Checkpoint {
     pub id: String,
     pub png: PathBuf,
     pub snapshot: Option<UiSnapshot>,
+    /// Path to the Set-of-Mark annotated overlay PNG when `environment.som` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub som_png: Option<PathBuf>,
+    /// Deterministic `mark_id -> WidgetNode.id` index when `environment.som` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub som_marks: Option<SomIndex>,
 }
 
 /// Minimum ratio of effective FPS to requested FPS before emitting a low-FPS warning.

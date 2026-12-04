@@ -58,7 +58,7 @@ pub(crate) mod flavour {
                 backend: self.clone(),
                 artifacts: Artifacts::new(out),
                 recording: None,
-                tree: environment.ui_tree != UiTreeMode::Off,
+                tree: environment.ui_tree != UiTreeMode::Off || environment.som,
                 density: None,
                 effective_environment: EffectiveEnvironment {
                     backend: self.id().to_owned(),
@@ -186,6 +186,8 @@ pub(crate) mod flavour {
                 id: id.to_owned(),
                 png,
                 snapshot,
+                som_png: None,
+                som_marks: None,
             })
         }
 

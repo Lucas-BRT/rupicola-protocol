@@ -120,7 +120,7 @@ pub(crate) mod flavour {
             let mut session = WebSession {
                 child,
                 artifacts: Artifacts::new(out),
-                tree: environment.ui_tree != UiTreeMode::Off,
+                tree: environment.ui_tree != UiTreeMode::Off || environment.som,
                 effective_environment: EffectiveEnvironment {
                     backend: self.id().to_owned(),
                     renderer: Some(self.browser_engine.clone()),
@@ -186,6 +186,8 @@ pub(crate) mod flavour {
                 id: id.to_owned(),
                 png,
                 snapshot,
+                som_png: None,
+                som_marks: None,
             })
         }
 

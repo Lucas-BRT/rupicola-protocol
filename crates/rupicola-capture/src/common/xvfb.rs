@@ -189,6 +189,8 @@ pub(crate) mod flavour {
                 id: id.to_owned(),
                 png,
                 snapshot: None,
+                som_png: None,
+                som_marks: None,
             })
         }
 

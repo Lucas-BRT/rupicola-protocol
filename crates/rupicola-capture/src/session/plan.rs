@@ -84,7 +84,7 @@ impl Plan {
         if (self.environment.scale - DEFAULT_SCALE).abs() > f64::EPSILON {
             needed = needed.with(Capability::Scale);
         }
-        if self.environment.ui_tree != UiTreeMode::Off {
+        if self.environment.ui_tree != UiTreeMode::Off || self.environment.som {
             needed = needed.with(Capability::UiTree);
         }
         for step in &self.steps {
