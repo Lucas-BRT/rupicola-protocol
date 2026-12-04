@@ -17,11 +17,12 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, Capability, CaptureError, Checkpoint, Clip, EffectiveEnvironment,
-        Environment, Target, UiTreeMode, WaitCondition,
+        Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip,
+        EffectiveEnvironment, Environment, Target, UiTreeMode, WaitCondition,
     };
     use rupicola_protocol::UiAction;
     use std::path::Path;
+    use std::time::Instant;
 
     /// Finds `node` and a Playwright module.
     #[cfg_attr(feature = "async", async_trait::async_trait)]
@@ -169,6 +170,7 @@ pub(crate) mod flavour {
 
         /// One checkpoint of the viewport, or of the whole page when `full_page`.
         async fn shoot(&mut self, id: &str, full_page: bool) -> Result<Checkpoint, CaptureError> {
+            let start = Instant::now();
             let png = self.artifacts.png(id)?;
             let mut reply = self
                 .call(&DriverRequest::Screenshot {
@@ -177,6 +179,7 @@ pub(crate) mod flavour {
                     full_page,
                 })
                 .await?;
+            let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             let snapshot = reply.tree();
             if let Some(ref snap) = snapshot {
                 self.effective_environment.viewport = snap.viewport;
@@ -188,6 +191,11 @@ pub(crate) mod flavour {
                 snapshot,
                 som_png: None,
                 som_marks: None,
+                timing: Some(CaptureTiming {
+                    screenshot_ms: elapsed,
+                    tree_ms: None,
+                    tree_skew_ms: None,
+                }),
             })
         }
 

@@ -18,12 +18,12 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, Capability, CaptureError, Checkpoint, Clip, EffectiveEnvironment,
-        Environment, Target, UiTreeMode, WaitCondition,
+        Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip,
+        EffectiveEnvironment, Environment, Target, UiTreeMode, WaitCondition,
     };
     use rupicola_protocol::{UiAction, UiSnapshot};
     use std::path::Path;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     #[cfg_attr(feature = "async", async_trait::async_trait)]
     impl CaptureBackend for AndroidAdbBackend {
@@ -233,6 +233,7 @@ pub(crate) mod flavour {
         }
 
         async fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
+            let shot_start = Instant::now();
             let png = self.artifacts.png(id)?;
             let output = Runtime::output(self.backend.screencap())
                 .await
@@ -246,12 +247,22 @@ pub(crate) mod flavour {
             Runtime::write(&png, &output.stdout)
                 .await
                 .map_err(|e| CaptureError::environment(format!("write {}: {e}", png.display())))?;
-            let snapshot = if self.tree {
+            let shot_done = Instant::now();
+            let screenshot_ms =
+                u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
+            let (snapshot, tree_ms, tree_skew_ms) = if self.tree {
+                let tree_start = Instant::now();
                 let screen = png_size(&output.stdout)
                     .ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))?;
-                Some(self.view_tree(screen).await?)
+                let snap = self.view_tree(screen).await?;
+                let tree_done = Instant::now();
+                let elapsed = u64::try_from(tree_done.duration_since(tree_start).as_millis())
+                    .unwrap_or(u64::MAX);
+                let skew = u64::try_from(tree_done.duration_since(shot_done).as_millis())
+                    .unwrap_or(u64::MAX);
+                (Some(snap), Some(elapsed), Some(skew))
             } else {
-                None
+                (None, None, None)
             };
             Ok(Checkpoint {
                 id: id.to_owned(),
@@ -259,6 +270,11 @@ pub(crate) mod flavour {
                 snapshot,
                 som_png: None,
                 som_marks: None,
+                timing: Some(CaptureTiming {
+                    screenshot_ms,
+                    tree_ms,
+                    tree_skew_ms,
+                }),
             })
         }
 
