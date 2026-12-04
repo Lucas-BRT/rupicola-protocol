@@ -174,16 +174,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn serve_once_unix_restricts_permissions_and_replaces_stale_socket() {
-        let dir = std::env::temp_dir().join(format!(
-            "rupicola-transport-sock-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = std::env::temp_dir().join(format!("rp-sock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("proto.sock");
+        let sock = dir.join("p.sock");
 
         // Create a stale socket by binding and dropping a listener.
         drop(UnixListener::bind(&sock).unwrap());
@@ -210,14 +203,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let mut client = client.expect("client should connect");
-        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-
         let resp = client.call(&ProtocolRequest::Ping).unwrap();
         assert!(matches!(resp, ProtocolResponse::Pong));
         drop(client);
 
         server.join().unwrap().unwrap();
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
