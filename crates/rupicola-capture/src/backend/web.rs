@@ -320,8 +320,10 @@ mod tests {
             }],
             None,
         );
+        let sep = std::path::MAIN_SEPARATOR;
+        let expected = format!("user'\\''s{sep}.recording-frames{sep}frame000000.jpg");
         assert!(
-            list.contains("user'\\''s/.recording-frames/frame000000.jpg"),
+            list.contains(&expected),
             "expected escaped single quote in frame list: {list}"
         );
     }
