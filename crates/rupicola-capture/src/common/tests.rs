@@ -37,6 +37,8 @@ mod flavour {
             title: Some(SECRET.to_owned()),
             viewport: [800, 600],
             scale_factor: 1.0,
+            effective_scale_factor: None,
+            coordinate_space: rupicola_protocol::CoordinateSpace::Viewport,
             timestamp_ms: 0,
             source: SnapshotSource::Dom,
             root: WidgetNode {

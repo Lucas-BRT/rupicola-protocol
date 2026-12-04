@@ -1,4 +1,4 @@
-use crate::geometry::Rect;
+use crate::geometry::{CoordinateSpace, Rect};
 use serde::{Deserialize, Serialize};
 
 /// UI toolkit or rendering middleware running inside the target application.
@@ -215,9 +215,16 @@ pub struct UiSnapshot {
     /// Size of the captured surface, in logical units.
     pub viewport: [u32; 2],
     /// Physical pixels per logical unit. Every `bounds` in the tree is logical, so the
-    /// pixels of the screenshot taken at the same moment are `bounds * scale_factor`
-    /// (see [`crate::Rect::to_pixel_box`]).
+    /// pixels of the screenshot taken at the same moment are `bounds * effective_scale()`
+    /// in [`Self::coordinate_space`] (see [`crate::Rect::to_pixel_box_in_space`]).
     pub scale_factor: f64,
+    /// Actual pixel ratio observed on the surface when it differs from or confirms
+    /// [`Self::scale_factor`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_scale_factor: Option<f64>,
+    /// Coordinate system in which widget bounds are expressed.
+    #[serde(default)]
+    pub coordinate_space: CoordinateSpace,
     pub timestamp_ms: u64,
     /// How the tree was obtained.
     #[serde(default)]
@@ -226,6 +233,17 @@ pub struct UiSnapshot {
 }
 
 impl UiSnapshot {
+    /// Effective scale factor to apply when converting logical bounds to physical pixels.
+    ///
+    /// Uses [`Self::effective_scale_factor`] when present, finite, and strictly positive,
+    /// falling back to [`Self::scale_factor`].
+    #[must_use]
+    pub fn effective_scale(&self) -> f64 {
+        self.effective_scale_factor
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(self.scale_factor)
+    }
+
     /// Collects all visible nodes with valid bounding boxes in depth-first order.
     #[must_use]
     pub fn flatten_boxes(&self) -> Vec<WidgetBox> {
@@ -329,6 +347,8 @@ mod tests {
             title: Some("Inbox of Ana".to_owned()),
             viewport: [360, 800],
             scale_factor: 3.0,
+            effective_scale_factor: None,
+            coordinate_space: CoordinateSpace::Viewport,
             timestamp_ms: 7,
             source: SnapshotSource::Uiautomator,
             root,

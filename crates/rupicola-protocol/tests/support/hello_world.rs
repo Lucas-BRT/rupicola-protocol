@@ -7,8 +7,9 @@
 )]
 
 use rupicola_protocol::{
-    PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource, ToolkitKind,
-    UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson, write_ndjson,
+    CoordinateSpace, PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource,
+    ToolkitKind, UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson,
+    write_ndjson,
 };
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -28,6 +29,8 @@ pub fn hello_world_tree(
         title: Some(title.into()),
         viewport: [1280, 720],
         scale_factor: 1.0,
+        effective_scale_factor: None,
+        coordinate_space: CoordinateSpace::Viewport,
         timestamp_ms: 1_795_300_000_000,
         source: SnapshotSource::Adapter,
         root: WidgetNode {

@@ -1,6 +1,7 @@
 use rupicola_protocol::{
-    PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource, ToolkitKind,
-    UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson, write_ndjson,
+    CoordinateSpace, PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource,
+    ToolkitKind, UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson,
+    write_ndjson,
 };
 use std::io::Cursor;
 
@@ -153,6 +154,8 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
         title: None,
         viewport: [800, 600],
         scale_factor: 1.0,
+        effective_scale_factor: None,
+        coordinate_space: CoordinateSpace::Viewport,
         timestamp_ms: 100,
         source: SnapshotSource::Adapter,
         root: WidgetNode {
@@ -248,4 +251,92 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
     let deep = snap.find_by_id("deep-input").unwrap();
     assert_eq!(deep.value.as_deref(), Some("Rupicola"));
     assert!(deep.state.focused);
+}
+
+#[test]
+fn coordinate_space_serde_and_pixel_conversion() {
+    assert_eq!(CoordinateSpace::default(), CoordinateSpace::Viewport);
+
+    let cases = [
+        (CoordinateSpace::Viewport, r#"{"space":"viewport"}"#),
+        (
+            CoordinateSpace::Window {
+                origin: [12.0, 34.5],
+            },
+            r#"{"space":"window","origin":[12.0,34.5]}"#,
+        ),
+        (CoordinateSpace::Screen, r#"{"space":"screen"}"#),
+    ];
+
+    for (space, expected_json) in cases {
+        let json = serde_json::to_string(&space).unwrap();
+        assert_eq!(json, expected_json);
+        let parsed: CoordinateSpace = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, space);
+    }
+
+    let rect = Rect {
+        x: 10.0,
+        y: 20.0,
+        width: 50.0,
+        height: 25.0,
+    };
+    assert_eq!(
+        rect.to_pixel_box_in_space(CoordinateSpace::Viewport, 2.0),
+        [20, 40, 100, 50]
+    );
+    assert_eq!(
+        rect.to_pixel_box_in_space(
+            CoordinateSpace::Window {
+                origin: [15.0, 5.0]
+            },
+            2.0
+        ),
+        [50, 50, 100, 50]
+    );
+    assert_eq!(
+        rect.to_pixel_box_in_space(
+            CoordinateSpace::Window {
+                origin: [-20.0, f64::NAN]
+            },
+            2.0
+        ),
+        [0, 40, 100, 50]
+    );
+    assert_eq!(
+        rect.to_pixel_box_in_space(CoordinateSpace::Screen, 1.5),
+        [15, 30, 75, 38]
+    );
+}
+
+#[test]
+fn ui_snapshot_deserializes_legacy_payload_and_resolves_effective_scale() {
+    let legacy = serde_json::json!({
+        "protocol_version": PROTOCOL_VERSION,
+        "app_id": "legacy-app",
+        "toolkit": "web-dom",
+        "title": "Legacy",
+        "viewport": [800, 600],
+        "scale_factor": 2.0,
+        "timestamp_ms": 123,
+        "root": {
+            "id": "root",
+            "role": "main",
+            "bounds": { "x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0 }
+        }
+    });
+
+    let mut snap: UiSnapshot = serde_json::from_value(legacy).unwrap();
+    assert_eq!(snap.coordinate_space, CoordinateSpace::Viewport);
+    assert_eq!(snap.effective_scale_factor, None);
+    assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
+
+    snap.effective_scale_factor = Some(1.5);
+    assert!((snap.effective_scale() - 1.5).abs() < f64::EPSILON);
+
+    // Non-positive or NaN effective scale falls back to scale_factor.
+    snap.effective_scale_factor = Some(0.0);
+    assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
+    snap.effective_scale_factor = Some(f64::NAN);
+    assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
 }
