@@ -24,10 +24,13 @@ mod flavour {
     const TAG: &str = "async";
 
     use rupicola_capture::flavour::{
-        self, AndroidAdbBackend, annotate_png, annotate_video, run_plan,
+        self, AndroidAdbBackend, annotate_png, annotate_som_png, annotate_video, run_plan,
     };
     use rupicola_capture::session::{Environment, ErrorClass, Plan, Step, Target, WaitCondition};
-    use rupicola_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect};
+    use rupicola_protocol::{
+        AnnotationBox, AnnotationShape, AnnotationStyle, CoordinateSpace, PROTOCOL_VERSION, Rect,
+        SnapshotSource, ToolkitKind, UiSnapshot, WidgetKind, WidgetNode, WidgetState,
+    };
     use std::fs;
 
     const VIEWPORT: [u32; 2] = [320, 240];
@@ -45,6 +48,7 @@ mod flavour {
     #[cfg(unix)]
     #[sync_test]
     #[async_test]
+    #[allow(clippy::too_many_lines)]
     async fn annotates_a_session_screenshot_and_clip() {
         use rupicola_capture::flavour::LinuxX11Backend;
         let available = |tool: &str| {
@@ -120,6 +124,80 @@ mod flavour {
         annotate_video(&bundle.clips[0].mp4, &annotated_mp4, &boxes, 1.0)
             .await
             .unwrap();
+
+        let visible = WidgetState {
+            visible: true,
+            enabled: true,
+            ..WidgetState::default()
+        };
+        let som_snapshot = UiSnapshot {
+            protocol_version: PROTOCOL_VERSION,
+            app_id: "annotate-som".to_owned(),
+            toolkit: ToolkitKind::Gtk4,
+            title: None,
+            viewport: VIEWPORT,
+            scale_factor: 1.0,
+            effective_scale_factor: Some(1.0),
+            coordinate_space: CoordinateSpace::Viewport,
+            timestamp_ms: 0,
+            source: SnapshotSource::Adapter,
+            root: WidgetNode {
+                id: "root".to_owned(),
+                role: "window".to_owned(),
+                kind: WidgetKind::Window,
+                label: None,
+                value: None,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: f64::from(VIEWPORT[0]),
+                    height: f64::from(VIEWPORT[1]),
+                },
+                state: visible,
+                style_hint: None,
+                style: None,
+                children: vec![
+                    WidgetNode {
+                        id: "note-entry".to_owned(),
+                        role: "textbox".to_owned(),
+                        kind: WidgetKind::TextBox,
+                        label: Some("Write a quick note...".to_owned()),
+                        value: None,
+                        bounds: boxes[0].bounds,
+                        state: visible,
+                        style_hint: None,
+                        style: None,
+                        children: vec![],
+                    },
+                    WidgetNode {
+                        id: "add-note".to_owned(),
+                        role: "button".to_owned(),
+                        kind: WidgetKind::Button,
+                        label: Some("Add note".to_owned()),
+                        value: None,
+                        bounds: Rect {
+                            x: 136.0,
+                            y: 66.0,
+                            width: 80.0,
+                            height: 38.0,
+                        },
+                        state: visible,
+                        style_hint: None,
+                        style: None,
+                        children: vec![],
+                    },
+                ],
+            },
+        };
+        let som_png = out_dir.join("shot.som.png");
+        let som_index = annotate_som_png(&bundle.checkpoints[0].png, &som_png, &som_snapshot)
+            .await
+            .unwrap();
+        assert_eq!(som_index.len(), 2);
+        assert_eq!(som_index.node_id(1), Some("note-entry"));
+        assert_eq!(som_index.node_id(2), Some("add-note"));
+        assert!(som_png.is_file());
+        assert!(fs::metadata(&som_png).unwrap().len() > 0);
 
         assert!(annotated_png.is_file());
         assert!(annotated_mp4.is_file());

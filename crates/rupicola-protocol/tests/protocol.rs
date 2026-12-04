@@ -1,7 +1,7 @@
 use rupicola_protocol::{
     CoordinateSpace, PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource,
-    ToolkitKind, UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson,
-    write_ndjson,
+    SomIndex, SomMark, ToolkitKind, UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState,
+    read_ndjson, write_ndjson,
 };
 use std::io::Cursor;
 
@@ -339,4 +339,161 @@ fn ui_snapshot_deserializes_legacy_payload_and_resolves_effective_scale() {
     assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
     snap.effective_scale_factor = Some(f64::NAN);
     assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn widget_kind_interactivity_and_tree_pruning() {
+    assert!(WidgetKind::Button.is_interactive());
+    assert!(WidgetKind::TextBox.is_interactive());
+    assert!(WidgetKind::Link.is_interactive());
+    assert!(!WidgetKind::Group.is_interactive());
+    assert!(!WidgetKind::Text.is_interactive());
+    assert!(!WidgetKind::Heading.is_interactive());
+
+    let visible = WidgetState {
+        visible: true,
+        enabled: true,
+        ..WidgetState::default()
+    };
+    let box_rect = Rect {
+        x: 10.0,
+        y: 20.0,
+        width: 100.0,
+        height: 32.0,
+    };
+
+    let snap = UiSnapshot {
+        protocol_version: PROTOCOL_VERSION,
+        app_id: "prune-demo".into(),
+        toolkit: ToolkitKind::WebDom,
+        title: Some("Demo".into()),
+        viewport: [800, 600],
+        scale_factor: 2.0,
+        effective_scale_factor: Some(2.0),
+        coordinate_space: CoordinateSpace::Viewport,
+        timestamp_ms: 42,
+        source: SnapshotSource::Dom,
+        root: WidgetNode {
+            id: "root".into(),
+            role: "main".into(),
+            kind: WidgetKind::Group,
+            label: None,
+            value: None,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            state: visible,
+            style_hint: None,
+            style: None,
+            children: vec![
+                WidgetNode {
+                    id: "empty-wrapper".into(),
+                    role: "div".into(),
+                    kind: WidgetKind::Group,
+                    label: None,
+                    value: None,
+                    bounds: box_rect,
+                    state: visible,
+                    style_hint: None,
+                    style: None,
+                    children: vec![WidgetNode {
+                        id: "decorative-text".into(),
+                        role: "p".into(),
+                        kind: WidgetKind::Text,
+                        label: Some("Just text".into()),
+                        value: None,
+                        bounds: box_rect,
+                        state: visible,
+                        style_hint: None,
+                        style: None,
+                        children: vec![],
+                    }],
+                },
+                WidgetNode {
+                    id: "hidden-btn".into(),
+                    role: "button".into(),
+                    kind: WidgetKind::Button,
+                    label: Some("Hidden".into()),
+                    value: None,
+                    bounds: box_rect,
+                    state: WidgetState {
+                        visible: false,
+                        enabled: true,
+                        ..WidgetState::default()
+                    },
+                    style_hint: None,
+                    style: None,
+                    children: vec![],
+                },
+                WidgetNode {
+                    id: "form-group".into(),
+                    role: "form".into(),
+                    kind: WidgetKind::Group,
+                    label: None,
+                    value: None,
+                    bounds: box_rect,
+                    state: visible,
+                    style_hint: None,
+                    style: None,
+                    children: vec![
+                        WidgetNode {
+                            id: "note-input".into(),
+                            role: "textbox".into(),
+                            kind: WidgetKind::TextBox,
+                            label: Some("Write a quick note...".into()),
+                            value: None,
+                            bounds: box_rect,
+                            state: visible,
+                            style_hint: None,
+                            style: None,
+                            children: vec![],
+                        },
+                        WidgetNode {
+                            id: "add-btn".into(),
+                            role: "button".into(),
+                            kind: WidgetKind::Button,
+                            label: Some("Add note".into()),
+                            value: None,
+                            bounds: Rect {
+                                x: 120.0,
+                                y: 20.0,
+                                width: 80.0,
+                                height: 32.0,
+                            },
+                            state: visible,
+                            style_hint: None,
+                            style: None,
+                            children: vec![],
+                        },
+                    ],
+                },
+            ],
+        },
+    };
+
+    let pruned = snap.prune_non_interactive();
+    assert!(pruned.find_by_id("empty-wrapper").is_none());
+    assert!(pruned.find_by_id("decorative-text").is_none());
+    assert!(pruned.find_by_id("hidden-btn").is_none());
+    assert!(pruned.find_by_id("note-input").is_some());
+    assert!(pruned.find_by_id("add-btn").is_some());
+
+    let som: SomIndex = snap.to_som_index();
+    assert_eq!(som.len(), 2);
+    assert!(!som.is_empty());
+    assert_eq!(som.node_id(1), Some("note-input"));
+    assert_eq!(som.node_id(2), Some("add-btn"));
+    assert_eq!(som.node_id(3), None);
+
+    let first: &SomMark = &som.marks[0];
+    assert_eq!(first.mark_id, 1);
+    assert_eq!(first.kind, WidgetKind::TextBox);
+
+    let json = serde_json::to_string(&som).unwrap();
+    let parsed: SomIndex = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed, som);
 }

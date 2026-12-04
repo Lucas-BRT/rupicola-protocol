@@ -109,6 +109,8 @@ mod flavour {
                 id: id.to_owned(),
                 png: PathBuf::from(format!("{id}.png")),
                 snapshot: Some(snapshot()),
+                som_png: None,
+                som_marks: None,
             })
         }
         async fn start_recording(&mut self) -> Result<(), CaptureError> {
@@ -516,5 +518,68 @@ mod flavour {
             serialized_some["effective_environment"]["renderer"],
             "HeadlessChrome"
         );
+    }
+
+    #[sync_test]
+    #[async_test]
+    async fn interactive_tree_mode_prunes_noise_and_som_populates_marks() {
+        let mut snap = snapshot();
+        let visible = WidgetState {
+            visible: true,
+            enabled: true,
+            ..WidgetState::default()
+        };
+        let rect = Rect {
+            x: 16.0,
+            y: 24.0,
+            width: 120.0,
+            height: 36.0,
+        };
+        snap.root.children = vec![
+            WidgetNode {
+                id: "noise-group".to_owned(),
+                role: "div".to_owned(),
+                kind: WidgetKind::Group,
+                label: None,
+                value: None,
+                bounds: rect,
+                state: visible,
+                style_hint: None,
+                style: None,
+                children: vec![],
+            },
+            WidgetNode {
+                id: "submit-btn".to_owned(),
+                role: "button".to_owned(),
+                kind: WidgetKind::Button,
+                label: Some("Save".to_owned()),
+                value: None,
+                bounds: rect,
+                state: visible,
+                style_hint: None,
+                style: None,
+                children: vec![],
+            },
+        ];
+
+        let pruned = UiTreeMode::Interactive.apply(Some(snap)).unwrap();
+        assert!(pruned.find_by_id("noise-group").is_none());
+        assert!(pruned.find_by_id("submit-btn").is_some());
+
+        let mut p = plan(
+            vec![Step::Checkpoint {
+                id: "som-shot".to_owned(),
+                full_page: false,
+            }],
+            false,
+        );
+        p.environment.ui_tree = UiTreeMode::Interactive;
+        p.environment.som = true;
+        assert!(p.needs().contains(Capability::UiTree));
+
+        let (backend, _) = fake(FULL, None);
+        let bundle = run_plan(&backend, &p, Path::new(".")).await.unwrap();
+        assert!(bundle.checkpoints[0].som_png.is_none());
+        assert!(bundle.checkpoints[0].som_marks.is_none());
     }
 }
