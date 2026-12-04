@@ -15,7 +15,7 @@ pub(crate) mod flavour {
     use crate::backend::xvfb::{PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS};
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
-    use crate::session::{CaptureError, Checkpoint, Clip, WaitCondition};
+    use crate::session::{CaptureError, Checkpoint, Clip, EffectiveEnvironment, WaitCondition};
     use rupicola_protocol::UiAction;
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
@@ -29,6 +29,7 @@ pub(crate) mod flavour {
         recording: Option<Child>,
         pointer: [i32; 2],
         scratch: Option<PathBuf>,
+        effective_environment: Option<EffectiveEnvironment>,
     }
 
     impl XvfbSession {
@@ -56,6 +57,7 @@ pub(crate) mod flavour {
                 processes: vec![xvfb],
                 recording: None,
                 scratch: None,
+                effective_environment: None,
             })
         }
 
@@ -72,6 +74,11 @@ pub(crate) mod flavour {
         /// Hands a process to the session, which stops it on finish or drop.
         pub(crate) fn adopt(&mut self, child: Child) {
             self.processes.push(child);
+        }
+
+        /// Records the effective runtime environment reported by this session.
+        pub(crate) fn set_effective_environment(&mut self, env: EffectiveEnvironment) {
+            self.effective_environment = Some(env);
         }
 
         /// A private scratch directory (mode 0700), removed when the session ends.
@@ -229,6 +236,10 @@ pub(crate) mod flavour {
                 mp4,
                 telemetry: None,
             })
+        }
+
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            self.effective_environment.clone()
         }
 
         async fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {

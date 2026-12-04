@@ -18,8 +18,8 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, Capability, CaptureError, Checkpoint, Clip, Environment, Target, UiTreeMode,
-        WaitCondition,
+        Capabilities, Capability, CaptureError, Checkpoint, Clip, EffectiveEnvironment,
+        Environment, Target, UiTreeMode, WaitCondition,
     };
     use rupicola_protocol::{UiAction, UiSnapshot};
     use std::path::Path;
@@ -60,6 +60,14 @@ pub(crate) mod flavour {
                 recording: None,
                 tree: environment.ui_tree != UiTreeMode::Off,
                 density: None,
+                effective_environment: EffectiveEnvironment {
+                    backend: self.id().to_owned(),
+                    renderer: Some("uiautomator".to_owned()),
+                    renderer_version: None,
+                    platform: "android".to_owned(),
+                    viewport: environment.viewport,
+                    scale: environment.scale,
+                },
             }))
         }
     }
@@ -72,6 +80,7 @@ pub(crate) mod flavour {
         tree: bool,
         /// The screen's density, asked once.
         density: Option<u32>,
+        effective_environment: EffectiveEnvironment,
     }
 
     impl AndroidSession {
@@ -107,7 +116,10 @@ pub(crate) mod flavour {
                         let now = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(0));
-                        return Ok(dump.into_snapshot(screen, density, now));
+                        let snap = dump.into_snapshot(screen, density, now);
+                        self.effective_environment.viewport = snap.viewport;
+                        self.effective_environment.scale = snap.effective_scale();
+                        return Ok(snap);
                     }
                     Err(error) => failure = error.to_string(),
                 }
@@ -212,6 +224,10 @@ pub(crate) mod flavour {
             } else {
                 Err(CaptureError::target("the recording could not be retrieved"))
             }
+        }
+
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            Some(self.effective_environment.clone())
         }
 
         async fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {

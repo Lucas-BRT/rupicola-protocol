@@ -28,7 +28,7 @@ pub(crate) mod flavour {
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
         Capabilities, Capability, CaptureError, Checkpoint, Clip, ClipTelemetry, ColorScheme,
-        Environment, NetworkPolicy, Target, UiTreeMode, WaitCondition,
+        EffectiveEnvironment, Environment, NetworkPolicy, Target, UiTreeMode, WaitCondition,
     };
     use rupicola_protocol::{UiAction, UiSnapshot};
     use serde_json::{Value, json};
@@ -159,6 +159,14 @@ pub(crate) mod flavour {
                     .unwrap_or(RECORDING_STEP_MS)
                     .max(1),
                 recording: None,
+                effective_environment: EffectiveEnvironment {
+                    backend: self.id().to_owned(),
+                    renderer: None,
+                    renderer_version: None,
+                    platform: std::env::consts::OS.to_owned(),
+                    viewport: environment.viewport,
+                    scale: environment.scale,
+                },
             };
             if let Err(error) = session.open(&target.command, environment).await {
                 let _ = Box::new(session).finish().await;
@@ -215,6 +223,7 @@ pub(crate) mod flavour {
         network_policy: NetworkPolicy,
         frame_interval_ms: u64,
         recording: Option<Recording>,
+        effective_environment: EffectiveEnvironment,
     }
 
     impl CdpSession {
@@ -598,7 +607,10 @@ pub(crate) mod flavour {
                 .await
                 .map_err(|e| CaptureError::environment(format!("write {}: {e}", png.display())))?;
             let snapshot = if self.tree {
-                Some(self.page_tree().await?)
+                let snap = self.page_tree().await?;
+                self.effective_environment.viewport = snap.viewport;
+                self.effective_environment.scale = snap.effective_scale();
+                Some(snap)
             } else {
                 None
             };
@@ -632,6 +644,18 @@ pub(crate) mod flavour {
         /// Attaches to a page, shows it as `environment` says, and loads `url` into it.
         async fn open(&mut self, url: &str, environment: &Environment) -> Result<(), CaptureError> {
             let startup = self.startup_timeout_ms;
+            if let Ok(version) = self
+                .request_within(false, "Browser.getVersion", json!({}), startup)
+                .await
+                && let Some(product) = version.get("product").and_then(Value::as_str)
+            {
+                let (renderer, renderer_version) = match product.split_once('/') {
+                    Some((name, ver)) => (name.to_owned(), Some(ver.to_owned())),
+                    None => (product.to_owned(), None),
+                };
+                self.effective_environment.renderer = Some(renderer);
+                self.effective_environment.renderer_version = renderer_version;
+            }
             let created = self
                 .request_within(
                     false,
@@ -996,6 +1020,10 @@ pub(crate) mod flavour {
                     max_raw_gap_ms: rec.max_raw_gap_ms,
                 }),
             })
+        }
+
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            Some(self.effective_environment.clone())
         }
 
         async fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {
