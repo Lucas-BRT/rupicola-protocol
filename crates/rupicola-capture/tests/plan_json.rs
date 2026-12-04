@@ -48,3 +48,21 @@ fn expanded_actions_parse_from_json_and_map_capabilities() {
     assert!(plan.steps[3].needs().contains(Capability::Pointer));
     assert!(plan.steps[4].needs().contains(Capability::Pointer));
 }
+
+#[test]
+fn environment_zoom_and_timezone_default_to_none_and_roundtrip() {
+    use rupicola_capture::session::Environment;
+
+    let default_env = Environment::new([1440, 900]);
+    assert_eq!(default_env.zoom, None);
+    assert_eq!(default_env.timezone, None);
+
+    let mut custom = Environment::new([1440, 900]);
+    custom.zoom = Some(1.25);
+    custom.timezone = Some("UTC".to_owned());
+
+    let json = serde_json::to_string(&custom).unwrap();
+    let decoded: Environment = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.zoom, Some(1.25));
+    assert_eq!(decoded.timezone.as_deref(), Some("UTC"));
+}

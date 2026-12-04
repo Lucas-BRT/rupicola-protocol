@@ -143,6 +143,12 @@ pub struct Environment {
     /// Network access policy enforced on web capture targets and subresources.
     #[serde(default)]
     pub network_policy: NetworkPolicy,
+    /// Page zoom factor (e.g., `1.0` = 100%, `1.25` = 125%); `None` defaults to 100%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// IANA timezone override (e.g., `"UTC"`, `"America/Sao_Paulo"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 impl Environment {
@@ -162,6 +168,8 @@ impl Environment {
             ui_tree: UiTreeMode::Off,
             som: false,
             network_policy: NetworkPolicy::Unrestricted,
+            zoom: None,
+            timezone: None,
         }
     }
 }
