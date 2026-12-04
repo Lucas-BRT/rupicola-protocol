@@ -94,6 +94,27 @@ fn all_ui_actions_and_error_responses_roundtrip_ndjson() {
         UiAction::ScrollToEnd {
             target_id: Some("list".into()),
         },
+        UiAction::DoubleClick {
+            target_id: "item-1".into(),
+        },
+        UiAction::RightClick {
+            target_id: "item-1".into(),
+        },
+        UiAction::Drag {
+            from: [10.0, 20.0],
+            to: [180.0, 220.0],
+            steps: Some(8),
+        },
+        UiAction::Swipe {
+            from: [200.0, 500.0],
+            to: [200.0, 120.0],
+            duration_ms: Some(300),
+        },
+        UiAction::Pinch {
+            center: [320.0, 240.0],
+            scale: 1.5,
+            duration_ms: Some(250),
+        },
         UiAction::WaitMs { ms: 150 },
     ];
 
