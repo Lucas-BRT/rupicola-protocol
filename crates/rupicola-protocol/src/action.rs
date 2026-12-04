@@ -49,6 +49,36 @@ pub enum UiAction {
     ScrollToEnd {
         target_id: Option<String>,
     },
+    /// Double-clicks the element identified by `target_id`.
+    DoubleClick {
+        target_id: String,
+    },
+    /// Right-clicks (context click) the element identified by `target_id`.
+    RightClick {
+        target_id: String,
+    },
+    /// Drags the pointer from `from` to `to` in logical coordinates, optionally interpolating
+    /// across `steps` intermediate moves.
+    Drag {
+        from: [f64; 2],
+        to: [f64; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steps: Option<u32>,
+    },
+    /// Touch swipe gesture from `from` to `to` in logical coordinates.
+    Swipe {
+        from: [f64; 2],
+        to: [f64; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
+    /// Two-finger pinch gesture around `center` by `scale` (`> 1.0` zoom in, `< 1.0` zoom out).
+    Pinch {
+        center: [f64; 2],
+        scale: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
     WaitMs {
         ms: u64,
     },
