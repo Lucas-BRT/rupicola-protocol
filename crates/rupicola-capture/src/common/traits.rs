@@ -11,7 +11,7 @@ pub(crate) mod flavour {
         Capabilities, CaptureError, Checkpoint, Clip, EffectiveEnvironment, Environment, Target,
         WaitCondition,
     };
-    use rupicola_protocol::UiAction;
+    use rupicola_protocol::{UiAction, UiSnapshot};
     use std::path::Path;
 
     /// A running capture of one target.
@@ -88,5 +88,22 @@ pub(crate) mod flavour {
             environment: &Environment,
             out: &Path,
         ) -> Result<Box<dyn CaptureSession>, CaptureError>;
+    }
+
+    /// Pluggable vision/OCR detector that turns a captured PNG into a [`UiSnapshot`].
+    #[cfg_attr(feature = "async", async_trait::async_trait)]
+    pub trait VisionDetector: Send + Sync {
+        /// Detects UI elements on `png`, returning a [`UiSnapshot`] with
+        /// [`rupicola_protocol::SnapshotSource::Vision`].
+        ///
+        /// # Errors
+        ///
+        /// Fails when `png` cannot be read or the detector encounters an error.
+        async fn detect(
+            &self,
+            png: &Path,
+            viewport: [u32; 2],
+            scale: f64,
+        ) -> Result<UiSnapshot, CaptureError>;
     }
 }
