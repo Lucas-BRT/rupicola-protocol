@@ -394,6 +394,12 @@ impl UiSnapshot {
         find_node(&self.root, id)
     }
 
+    /// Finds the first node whose `label` equals `label` in depth-first order.
+    #[must_use]
+    pub fn find_by_label(&self, label: &str) -> Option<&WidgetNode> {
+        find_node_by_label(&self.root, label)
+    }
+
     /// The same tree without any text a person could have typed or read: the window title and
     /// every label and value. Roles, kinds, bounds and states stay, so the layout can still be
     /// checked.
@@ -519,6 +525,18 @@ fn find_node<'a>(node: &'a WidgetNode, id: &str) -> Option<&'a WidgetNode> {
     }
     for child in &node.children {
         if let Some(found) = find_node(child, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_node_by_label<'a>(node: &'a WidgetNode, label: &str) -> Option<&'a WidgetNode> {
+    if node.label.as_deref() == Some(label) {
+        return Some(node);
+    }
+    for child in &node.children {
+        if let Some(found) = find_node_by_label(child, label) {
             return Some(found);
         }
     }

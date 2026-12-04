@@ -205,7 +205,7 @@ pub(crate) mod flavour {
             let tree = AtspiTree::finish(parsed);
             let node = tree
                 .find_by_id(target_id)
-                .or_else(|| find_by_label(&tree.root, target_id))
+                .or_else(|| tree.find_by_label(target_id))
                 .ok_or_else(|| {
                     CaptureError::target(format!("target '{target_id}' not found in AT-SPI tree"))
                 })?;
@@ -408,20 +408,5 @@ pub(crate) mod flavour {
             self.shutdown().await;
             Ok(())
         }
-    }
-
-    fn find_by_label<'a>(
-        node: &'a rupicola_protocol::WidgetNode,
-        label: &str,
-    ) -> Option<&'a rupicola_protocol::WidgetNode> {
-        if node.label.as_deref() == Some(label) {
-            return Some(node);
-        }
-        for child in &node.children {
-            if let Some(found) = find_by_label(child, label) {
-                return Some(found);
-            }
-        }
-        None
     }
 }

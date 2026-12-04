@@ -109,6 +109,27 @@ pub(crate) mod flavour {
             }
         }
 
+        async fn swipe_logical(
+            &self,
+            from: [f64; 2],
+            to: [f64; 2],
+            duration_ms: u64,
+        ) -> Result<(), CaptureError> {
+            let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
+            let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
+            let cmd = self.backend.swipe(from_px, to_px, duration_ms);
+            let status = Runtime::status(cmd)
+                .await
+                .map_err(|e| CaptureError::environment(format!("run {ADB} input swipe: {e}")))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(CaptureError::target(format!(
+                    "adb input swipe exited with {status}"
+                )))
+            }
+        }
+
         async fn resolve_target_center(
             &mut self,
             target_id: &str,
@@ -121,7 +142,7 @@ pub(crate) mod flavour {
             let tree = self.view_tree(screen).await?;
             let node = tree
                 .find_by_id(target_id)
-                .or_else(|| find_by_label(&tree.root, target_id))
+                .or_else(|| tree.find_by_label(target_id))
                 .ok_or_else(|| {
                     CaptureError::target(format!(
                         "target '{target_id}' not found in Android UI Automator tree"
@@ -227,40 +248,12 @@ pub(crate) mod flavour {
                     to,
                     duration_ms,
                 } => {
-                    let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
-                    let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
-                    let cmd = self.backend.swipe(
-                        from_px,
-                        to_px,
-                        duration_ms.unwrap_or(DEFAULT_SWIPE_DURATION_MS),
-                    );
-                    let status = Runtime::status(cmd).await.map_err(|e| {
-                        CaptureError::environment(format!("run {ADB} input swipe: {e}"))
-                    })?;
-                    if status.success() {
-                        Ok(())
-                    } else {
-                        Err(CaptureError::target(format!(
-                            "adb input swipe exited with {status}"
-                        )))
-                    }
+                    self.swipe_logical(*from, *to, duration_ms.unwrap_or(DEFAULT_SWIPE_DURATION_MS))
+                        .await
                 }
                 UiAction::Drag { from, to, .. } => {
-                    let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
-                    let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
-                    let cmd = self
-                        .backend
-                        .swipe(from_px, to_px, DEFAULT_SWIPE_DURATION_MS);
-                    let status = Runtime::status(cmd).await.map_err(|e| {
-                        CaptureError::environment(format!("run {ADB} input swipe: {e}"))
-                    })?;
-                    if status.success() {
-                        Ok(())
-                    } else {
-                        Err(CaptureError::target(format!(
-                            "adb input swipe exited with {status}"
-                        )))
-                    }
+                    self.swipe_logical(*from, *to, DEFAULT_SWIPE_DURATION_MS)
+                        .await
                 }
                 _ => Err(Self::unsupported()),
             }
@@ -369,20 +362,5 @@ pub(crate) mod flavour {
             self.discard_recording().await;
             Ok(())
         }
-    }
-
-    fn find_by_label<'a>(
-        node: &'a rupicola_protocol::WidgetNode,
-        label: &str,
-    ) -> Option<&'a rupicola_protocol::WidgetNode> {
-        if node.label.as_deref() == Some(label) {
-            return Some(node);
-        }
-        for child in &node.children {
-            if let Some(found) = find_by_label(child, label) {
-                return Some(found);
-            }
-        }
-        None
     }
 }
