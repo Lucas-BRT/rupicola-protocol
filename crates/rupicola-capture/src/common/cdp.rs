@@ -64,6 +64,14 @@ pub(crate) mod flavour {
     const FRAME_INTERVAL_TOLERANCE_MS: f64 = 1.0;
     /// Milliseconds per second.
     const MS_PER_SECOND: f64 = 1000.0;
+    /// Default interpolation steps for pointer drag gestures.
+    const DEFAULT_DRAG_STEPS: u32 = 8;
+    /// Default interpolation steps for touch swipe and pinch gestures.
+    const DEFAULT_SWIPE_STEPS: u32 = 8;
+    /// Default duration in milliseconds for touch swipe and pinch gestures.
+    const DEFAULT_GESTURE_DURATION_MS: u64 = 250;
+    /// Initial half-distance in logical pixels between the two fingers of a pinch gesture.
+    const PINCH_BASE_OFFSET_PX: f64 = 50.0;
 
     /// Finds a Chromium-family browser.
     #[cfg_attr(feature = "async", async_trait::async_trait)]
@@ -537,6 +545,17 @@ pub(crate) mod flavour {
         }
 
         async fn mouse_click(&mut self, x: f64, y: f64) -> Result<(), CaptureError> {
+            self.mouse_button(x, y, "left", 1, 1).await
+        }
+
+        async fn mouse_button(
+            &mut self,
+            x: f64,
+            y: f64,
+            button: &str,
+            buttons: u8,
+            click_count: u8,
+        ) -> Result<(), CaptureError> {
             self.request(
                 true,
                 "Input.dispatchMouseEvent",
@@ -550,9 +569,9 @@ pub(crate) mod flavour {
                     "type": "mousePressed",
                     "x": x,
                     "y": y,
-                    "button": "left",
-                    "buttons": 1,
-                    "clickCount": 1
+                    "button": button,
+                    "buttons": buttons,
+                    "clickCount": click_count
                 }),
             )
             .await?;
@@ -563,12 +582,208 @@ pub(crate) mod flavour {
                     "type": "mouseReleased",
                     "x": x,
                     "y": y,
+                    "button": button,
+                    "clickCount": click_count
+                }),
+            )
+            .await?;
+            Ok(())
+        }
+
+        async fn mouse_drag(
+            &mut self,
+            from: [f64; 2],
+            to: [f64; 2],
+            steps: Option<u32>,
+        ) -> Result<(), CaptureError> {
+            let count = steps.unwrap_or(DEFAULT_DRAG_STEPS).max(1);
+            self.request(
+                true,
+                "Input.dispatchMouseEvent",
+                json!({ "type": "mouseMoved", "x": from[0], "y": from[1] }),
+            )
+            .await?;
+            self.request(
+                true,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": "mousePressed",
+                    "x": from[0],
+                    "y": from[1],
+                    "button": "left",
+                    "buttons": 1,
+                    "clickCount": 1
+                }),
+            )
+            .await?;
+            for i in 1..=count {
+                let t = f64::from(i) / f64::from(count);
+                let x = from[0] + (to[0] - from[0]) * t;
+                let y = from[1] + (to[1] - from[1]) * t;
+                self.request(
+                    true,
+                    "Input.dispatchMouseEvent",
+                    json!({ "type": "mouseMoved", "x": x, "y": y, "buttons": 1 }),
+                )
+                .await?;
+            }
+            self.request(
+                true,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": "mouseReleased",
+                    "x": to[0],
+                    "y": to[1],
                     "button": "left",
                     "clickCount": 1
                 }),
             )
             .await?;
             Ok(())
+        }
+
+        async fn touch_swipe(
+            &mut self,
+            from: [f64; 2],
+            to: [f64; 2],
+            duration_ms: Option<u64>,
+        ) -> Result<(), CaptureError> {
+            let step_ms =
+                duration_ms.unwrap_or(DEFAULT_GESTURE_DURATION_MS) / u64::from(DEFAULT_SWIPE_STEPS);
+            self.request(
+                true,
+                "Input.dispatchTouchEvent",
+                json!({
+                    "type": "touchStart",
+                    "touchPoints": [{ "x": from[0], "y": from[1], "id": 0 }]
+                }),
+            )
+            .await?;
+            for i in 1..=DEFAULT_SWIPE_STEPS {
+                let t = f64::from(i) / f64::from(DEFAULT_SWIPE_STEPS);
+                let x = from[0] + (to[0] - from[0]) * t;
+                let y = from[1] + (to[1] - from[1]) * t;
+                self.request(
+                    true,
+                    "Input.dispatchTouchEvent",
+                    json!({
+                        "type": "touchMove",
+                        "touchPoints": [{ "x": x, "y": y, "id": 0 }]
+                    }),
+                )
+                .await?;
+                if step_ms > 0 {
+                    self.wait_ms(step_ms).await?;
+                }
+            }
+            self.request(
+                true,
+                "Input.dispatchTouchEvent",
+                json!({ "type": "touchEnd", "touchPoints": [] }),
+            )
+            .await?;
+            Ok(())
+        }
+
+        async fn touch_pinch(
+            &mut self,
+            center: [f64; 2],
+            scale: f64,
+            duration_ms: Option<u64>,
+        ) -> Result<(), CaptureError> {
+            let factor = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
+            let step_ms =
+                duration_ms.unwrap_or(DEFAULT_GESTURE_DURATION_MS) / u64::from(DEFAULT_SWIPE_STEPS);
+            let start_dx = PINCH_BASE_OFFSET_PX;
+            let end_dx = PINCH_BASE_OFFSET_PX * factor;
+            self.request(
+                true,
+                "Input.dispatchTouchEvent",
+                json!({
+                    "type": "touchStart",
+                    "touchPoints": [
+                        { "x": center[0] - start_dx, "y": center[1], "id": 0 },
+                        { "x": center[0] + start_dx, "y": center[1], "id": 1 }
+                    ]
+                }),
+            )
+            .await?;
+            for i in 1..=DEFAULT_SWIPE_STEPS {
+                let t = f64::from(i) / f64::from(DEFAULT_SWIPE_STEPS);
+                let dx = start_dx + (end_dx - start_dx) * t;
+                self.request(
+                    true,
+                    "Input.dispatchTouchEvent",
+                    json!({
+                        "type": "touchMove",
+                        "touchPoints": [
+                            { "x": center[0] - dx, "y": center[1], "id": 0 },
+                            { "x": center[0] + dx, "y": center[1], "id": 1 }
+                        ]
+                    }),
+                )
+                .await?;
+                if step_ms > 0 {
+                    self.wait_ms(step_ms).await?;
+                }
+            }
+            self.request(
+                true,
+                "Input.dispatchTouchEvent",
+                json!({ "type": "touchEnd", "touchPoints": [] }),
+            )
+            .await?;
+            Ok(())
+        }
+
+        async fn perform_scroll(
+            &mut self,
+            target_id: Option<&str>,
+            dx: f64,
+            dy: f64,
+        ) -> Result<(), CaptureError> {
+            if let Some(target_id) = target_id {
+                let arg = serde_json::to_string(target_id)
+                    .map_err(|e| CaptureError::environment(e.to_string()))?;
+                self.helper(&format!("cdpScroll({arg}, {dx}, {dy})"))
+                    .await
+                    .map(|_| ())
+            } else {
+                self.request(
+                    true,
+                    "Input.dispatchMouseEvent",
+                    json!({
+                        "type": "mouseWheel",
+                        "x": 1.0,
+                        "y": 1.0,
+                        "deltaX": dx,
+                        "deltaY": dy
+                    }),
+                )
+                .await
+                .map(|_| ())
+            }
+        }
+
+        async fn perform_scroll_to(
+            &mut self,
+            target_id: Option<&str>,
+            coords: Option<(f64, f64)>,
+        ) -> Result<(), CaptureError> {
+            let arg = target_id
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| CaptureError::environment(e.to_string()))?
+                .unwrap_or_else(|| "null".to_owned());
+            let expr = match coords {
+                Some((x, y)) => format!("cdpScrollTo({arg}, {x}, {y})"),
+                None => format!("cdpScrollTo({arg}, null, null)"),
+            };
+            self.helper(&expr).await.map(|_| ())
         }
 
         fn modifier_mask(modifiers: &[String]) -> u32 {
@@ -858,25 +1073,7 @@ pub(crate) mod flavour {
                         .await?;
                 }
                 UiAction::Scroll { target_id, dx, dy } => {
-                    if let Some(target_id) = target_id {
-                        let arg = serde_json::to_string(target_id)
-                            .map_err(|e| CaptureError::environment(e.to_string()))?;
-                        self.helper(&format!("cdpScroll({arg}, {dx}, {dy})"))
-                            .await?;
-                    } else {
-                        self.request(
-                            true,
-                            "Input.dispatchMouseEvent",
-                            json!({
-                                "type": "mouseWheel",
-                                "x": 1.0,
-                                "y": 1.0,
-                                "deltaX": dx,
-                                "deltaY": dy
-                            }),
-                        )
-                        .await?;
-                    }
+                    self.perform_scroll(target_id.as_deref(), *dx, *dy).await?;
                 }
                 UiAction::ScrollIntoView { target_id } => {
                     let arg = serde_json::to_string(target_id)
@@ -884,24 +1081,37 @@ pub(crate) mod flavour {
                     self.helper(&format!("cdpScrollIntoView({arg})")).await?;
                 }
                 UiAction::ScrollTo { target_id, x, y } => {
-                    let arg = target_id
-                        .as_deref()
-                        .map(serde_json::to_string)
-                        .transpose()
-                        .map_err(|e| CaptureError::environment(e.to_string()))?
-                        .unwrap_or_else(|| "null".to_owned());
-                    self.helper(&format!("cdpScrollTo({arg}, {x}, {y})"))
+                    self.perform_scroll_to(target_id.as_deref(), Some((*x, *y)))
                         .await?;
                 }
                 UiAction::ScrollToEnd { target_id } => {
-                    let arg = target_id
-                        .as_deref()
-                        .map(serde_json::to_string)
-                        .transpose()
-                        .map_err(|e| CaptureError::environment(e.to_string()))?
-                        .unwrap_or_else(|| "null".to_owned());
-                    self.helper(&format!("cdpScrollTo({arg}, null, null)"))
-                        .await?;
+                    self.perform_scroll_to(target_id.as_deref(), None).await?;
+                }
+                UiAction::DoubleClick { target_id } => {
+                    let (x, y) = self.target_center(target_id).await?;
+                    self.mouse_button(x, y, "left", 1, 1).await?;
+                    self.mouse_button(x, y, "left", 1, 2).await?;
+                }
+                UiAction::RightClick { target_id } => {
+                    let (x, y) = self.target_center(target_id).await?;
+                    self.mouse_button(x, y, "right", 2, 1).await?;
+                }
+                UiAction::Drag { from, to, steps } => {
+                    self.mouse_drag(*from, *to, *steps).await?;
+                }
+                UiAction::Swipe {
+                    from,
+                    to,
+                    duration_ms,
+                } => {
+                    self.touch_swipe(*from, *to, *duration_ms).await?;
+                }
+                UiAction::Pinch {
+                    center,
+                    scale,
+                    duration_ms,
+                } => {
+                    self.touch_pinch(*center, *scale, *duration_ms).await?;
                 }
             }
             self.settle().await?;

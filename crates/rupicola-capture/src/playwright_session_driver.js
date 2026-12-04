@@ -239,6 +239,26 @@ async function act(action) {
       return scrollTo(action.target_id, action.x, action.y);
     case 'scroll-to-end':
       return scrollTo(action.target_id, null, null);
+    case 'double-click':
+      return page.dblclick(selector(action.target_id));
+    case 'right-click':
+      return page.click(selector(action.target_id), { button: 'right' });
+    case 'drag': {
+      const steps = Math.max(1, action.steps || 8);
+      await page.mouse.move(action.from[0], action.from[1]);
+      await page.mouse.down();
+      await page.mouse.move(action.to[0], action.to[1], { steps });
+      await page.mouse.up();
+      return;
+    }
+    case 'swipe': {
+      const steps = 8;
+      await page.mouse.move(action.from[0], action.from[1]);
+      await page.mouse.down();
+      await page.mouse.move(action.to[0], action.to[1], { steps });
+      await page.mouse.up();
+      return;
+    }
     case 'wait-ms':
       return page.waitForTimeout(action.ms);
     default:

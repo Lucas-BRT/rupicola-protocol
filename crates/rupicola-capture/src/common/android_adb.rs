@@ -32,7 +32,7 @@ pub(crate) mod flavour {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Video, Capability::UiTree])
+            Capabilities::of(&[Capability::Video, Capability::UiTree, Capability::Pointer])
         }
 
         async fn start(
@@ -86,8 +86,23 @@ pub(crate) mod flavour {
     impl AndroidSession {
         fn unsupported() -> CaptureError {
             CaptureError::environment(
-                "this backend cannot act on the device: only wait-ms is supported",
+                "this backend only supports wait-ms, click-at, drag, and swipe actions",
             )
+        }
+
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "clamped finite screen pixel coordinates"
+        )]
+        fn to_device_px(&self, logical: f64) -> i32 {
+            let scale = if self.effective_environment.scale.is_finite()
+                && self.effective_environment.scale > 0.0
+            {
+                self.effective_environment.scale
+            } else {
+                1.0
+            };
+            (logical * scale).round().clamp(0.0, f64::from(i32::MAX)) as i32
         }
 
         /// The view hierarchy of what the screen shows, for a screenshot of `screen` pixels.
@@ -140,10 +155,66 @@ pub(crate) mod flavour {
     #[cfg_attr(feature = "async", async_trait::async_trait)]
     impl CaptureSession for AndroidSession {
         async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
+            const DEFAULT_SWIPE_DURATION_MS: u64 = 250;
             match action {
                 UiAction::WaitMs { ms } => {
                     Runtime::sleep(*ms).await;
                     Ok(())
+                }
+                UiAction::ClickAt { x, y } => {
+                    let cmd = self
+                        .backend
+                        .tap(self.to_device_px(*x), self.to_device_px(*y));
+                    let status = Runtime::status(cmd).await.map_err(|e| {
+                        CaptureError::environment(format!("run {ADB} input tap: {e}"))
+                    })?;
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(CaptureError::target(format!(
+                            "adb input tap exited with {status}"
+                        )))
+                    }
+                }
+                UiAction::Swipe {
+                    from,
+                    to,
+                    duration_ms,
+                } => {
+                    let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
+                    let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
+                    let cmd = self.backend.swipe(
+                        from_px,
+                        to_px,
+                        duration_ms.unwrap_or(DEFAULT_SWIPE_DURATION_MS),
+                    );
+                    let status = Runtime::status(cmd).await.map_err(|e| {
+                        CaptureError::environment(format!("run {ADB} input swipe: {e}"))
+                    })?;
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(CaptureError::target(format!(
+                            "adb input swipe exited with {status}"
+                        )))
+                    }
+                }
+                UiAction::Drag { from, to, .. } => {
+                    let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
+                    let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
+                    let cmd = self
+                        .backend
+                        .swipe(from_px, to_px, DEFAULT_SWIPE_DURATION_MS);
+                    let status = Runtime::status(cmd).await.map_err(|e| {
+                        CaptureError::environment(format!("run {ADB} input swipe: {e}"))
+                    })?;
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(CaptureError::target(format!(
+                            "adb input swipe exited with {status}"
+                        )))
+                    }
                 }
                 _ => Err(Self::unsupported()),
             }

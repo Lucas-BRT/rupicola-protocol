@@ -80,6 +80,29 @@ impl AndroidAdbBackend {
         command
     }
 
+    /// Taps at physical pixel coordinates `(x, y)` on the device.
+    pub(crate) fn tap(&self, x: i32, y: i32) -> Command {
+        let mut command = self.adb();
+        command.args(["shell", "input", "tap", &x.to_string(), &y.to_string()]);
+        command
+    }
+
+    /// Swipes from `from` to `to` in physical pixel coordinates over `duration_ms`.
+    pub(crate) fn swipe(&self, from: [i32; 2], to: [i32; 2], duration_ms: u64) -> Command {
+        let mut command = self.adb();
+        command.args([
+            "shell",
+            "input",
+            "swipe",
+            &from[0].to_string(),
+            &from[1].to_string(),
+            &to[0].to_string(),
+            &to[1].to_string(),
+            &duration_ms.to_string(),
+        ]);
+        command
+    }
+
     /// Records the screen until interrupted.
     pub(crate) fn record(&self) -> Command {
         let mut command = self.adb();
@@ -112,5 +135,47 @@ impl AndroidAdbBackend {
         let mut command = self.adb();
         command.args(["shell", "rm", "-f", REMOTE_RECORDING]);
         command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tap_and_swipe_commands_format_adb_input_arguments() {
+        let backend = AndroidAdbBackend {
+            serial: Some("emulator-5554".to_owned()),
+        };
+        let tap_args: Vec<_> = backend
+            .tap(120, 340)
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            tap_args,
+            ["-s", "emulator-5554", "shell", "input", "tap", "120", "340"]
+        );
+
+        let swipe_args: Vec<_> = backend
+            .swipe([100, 800], [100, 200], 300)
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            swipe_args,
+            [
+                "-s",
+                "emulator-5554",
+                "shell",
+                "input",
+                "swipe",
+                "100",
+                "800",
+                "100",
+                "200",
+                "300"
+            ]
+        );
     }
 }

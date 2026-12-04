@@ -43,6 +43,9 @@ impl Step {
             Self::Action {
                 action:
                     UiAction::ClickAt { .. }
+                    | UiAction::Drag { .. }
+                    | UiAction::Swipe { .. }
+                    | UiAction::Pinch { .. }
                     | UiAction::Scroll {
                         target_id: None, ..
                     }
