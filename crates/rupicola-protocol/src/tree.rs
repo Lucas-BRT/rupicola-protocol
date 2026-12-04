@@ -65,6 +65,24 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
+    /// Returns `true` when this widget kind accepts direct user interaction.
+    #[must_use]
+    pub const fn is_interactive(self) -> bool {
+        matches!(
+            self,
+            Self::Button
+                | Self::Link
+                | Self::TextBox
+                | Self::Checkbox
+                | Self::Radio
+                | Self::Switch
+                | Self::Slider
+                | Self::ComboBox
+                | Self::Tab
+                | Self::MenuItem
+        )
+    }
+
     /// The kind of a DOM element, from its ARIA role or, failing that, its tag name.
     #[must_use]
     pub fn from_dom(role: &str) -> Self {
@@ -193,6 +211,56 @@ pub struct WidgetNode {
     pub children: Vec<WidgetNode>,
 }
 
+impl WidgetNode {
+    /// Returns `true` when this node is visible, has valid bounds, and is an interactive control.
+    #[must_use]
+    pub fn is_interactive(&self) -> bool {
+        self.state.visible && self.bounds.is_valid() && self.kind.is_interactive()
+    }
+}
+
+/// One numbered Set-of-Mark entry linking a visual overlay index to a [`WidgetNode`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct SomMark {
+    /// 1-based mark index drawn on the Set-of-Mark overlay image.
+    pub mark_id: u32,
+    /// Matching [`WidgetNode::id`] in the [`UiSnapshot`].
+    pub node_id: String,
+    pub kind: WidgetKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub bounds: Rect,
+}
+
+/// Deterministic mapping from 1-based Set-of-Mark overlay indices to widget nodes.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct SomIndex {
+    pub marks: Vec<SomMark>,
+}
+
+impl SomIndex {
+    /// Number of interactive marks in this index.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.marks.len()
+    }
+
+    /// Returns `true` when no interactive widgets were marked.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    /// Looks up the [`WidgetNode::id`] for a 1-based `mark_id`.
+    #[must_use]
+    pub fn node_id(&self, mark_id: u32) -> Option<&str> {
+        self.marks
+            .iter()
+            .find(|mark| mark.mark_id == mark_id)
+            .map(|mark| mark.node_id.as_str())
+    }
+}
+
 /// Flattened bounding-box entry extracted from a [`UiSnapshot`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct WidgetBox {
@@ -267,6 +335,52 @@ impl UiSnapshot {
         stripped.title = None;
         strip_text(&mut stripped.root);
         stripped
+    }
+
+    /// Returns a pruned tree keeping only interactive widgets and their ancestor path,
+    /// dropping empty `Group` containers and non-interactive noise.
+    #[must_use]
+    pub fn prune_non_interactive(&self) -> Self {
+        let mut pruned = self.clone();
+        pruned.root.children = pruned.root.children.iter().filter_map(prune_node).collect();
+        pruned
+    }
+
+    /// Collects all visible interactive widgets in depth-first order with deterministic
+    /// 1-based Set-of-Mark indices.
+    #[must_use]
+    pub fn to_som_index(&self) -> SomIndex {
+        let mut marks = Vec::new();
+        collect_som_marks(&self.root, &mut marks);
+        SomIndex { marks }
+    }
+}
+
+fn prune_node(node: &WidgetNode) -> Option<WidgetNode> {
+    let children: Vec<WidgetNode> = node.children.iter().filter_map(prune_node).collect();
+    if node.is_interactive() || !children.is_empty() {
+        let mut kept = node.clone();
+        kept.children = children;
+        Some(kept)
+    } else {
+        None
+    }
+}
+
+fn collect_som_marks(node: &WidgetNode, out: &mut Vec<SomMark>) {
+    if node.is_interactive()
+        && let Ok(mark_id) = u32::try_from(out.len() + 1)
+    {
+        out.push(SomMark {
+            mark_id,
+            node_id: node.id.clone(),
+            kind: node.kind,
+            label: node.label.clone(),
+            bounds: node.bounds,
+        });
+    }
+    for child in &node.children {
+        collect_som_marks(child, out);
     }
 }
 
