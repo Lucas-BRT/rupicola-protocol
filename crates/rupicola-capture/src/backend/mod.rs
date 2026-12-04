@@ -12,6 +12,8 @@ pub(crate) mod dom_tree;
 #[cfg(unix)]
 pub(crate) mod gtk_broadway;
 #[cfg(unix)]
+pub(crate) mod linux_atspi;
+#[cfg(unix)]
 pub(crate) mod linux_wayland;
 #[cfg(unix)]
 pub(crate) mod linux_x11;

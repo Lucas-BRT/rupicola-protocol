@@ -11,12 +11,13 @@
 )]
 pub(crate) mod flavour {
     use crate::backend::artifacts::Artifacts;
+    use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
     use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
     use crate::backend::xvfb::{PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS};
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
     use crate::session::{CaptureError, Checkpoint, Clip, EffectiveEnvironment, WaitCondition};
-    use rupicola_protocol::UiAction;
+    use rupicola_protocol::{UiAction, UiSnapshot};
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
 
@@ -30,6 +31,9 @@ pub(crate) mod flavour {
         pointer: [i32; 2],
         scratch: Option<PathBuf>,
         effective_environment: Option<EffectiveEnvironment>,
+        atspi_address: Option<String>,
+        atspi_viewport: [u32; 2],
+        atspi_scale: f64,
     }
 
     impl XvfbSession {
@@ -58,6 +62,9 @@ pub(crate) mod flavour {
                 recording: None,
                 scratch: None,
                 effective_environment: None,
+                atspi_address: None,
+                atspi_viewport: viewport,
+                atspi_scale: 1.0,
             })
         }
 
@@ -79,6 +86,35 @@ pub(crate) mod flavour {
         /// Records the effective runtime environment reported by this session.
         pub(crate) fn set_effective_environment(&mut self, env: EffectiveEnvironment) {
             self.effective_environment = Some(env);
+        }
+
+        /// Starts an isolated AT-SPI D-Bus daemon and registry in the session's scratch
+        /// directory, returning the `AT_SPI_BUS_ADDRESS` to pass to the target app.
+        ///
+        /// # Errors
+        ///
+        /// An environment error when `dbus-daemon`, `accessibility.conf`, or
+        /// `at-spi2-registryd` cannot be started.
+        pub(crate) async fn start_atspi(&mut self, scale: f64) -> Result<String, CaptureError> {
+            let config = AtspiBus::config_path().ok_or_else(|| {
+                CaptureError::environment("AT-SPI accessibility.conf not found on this system")
+            })?;
+            let registryd = AtspiBus::registryd_path().ok_or_else(|| {
+                CaptureError::environment("at-spi2-registryd not found on this system")
+            })?;
+            let scratch = self.scratch().await?;
+            let address = AtspiBus::address(&scratch);
+            let daemon = Runtime::spawn(AtspiBus::daemon(config, &address))
+                .map_err(|e| CaptureError::environment(format!("spawn AT-SPI dbus-daemon: {e}")))?;
+            self.adopt(daemon);
+            Runtime::sleep(ATSPI_BUS_SETTLE_MS).await;
+            let registry = Runtime::spawn(AtspiBus::registryd(registryd, &address))
+                .map_err(|e| CaptureError::environment(format!("spawn at-spi2-registryd: {e}")))?;
+            self.adopt(registry);
+            Runtime::sleep(ATSPI_BUS_SETTLE_MS).await;
+            self.atspi_address = Some(address.clone());
+            self.atspi_scale = scale;
+            Ok(address)
         }
 
         /// A private scratch directory (mode 0700), removed when the session ends.
@@ -185,10 +221,32 @@ pub(crate) mod flavour {
                     String::from_utf8_lossy(&output.stderr).trim()
                 )));
             }
+            let snapshot = if let Some(ref address) = self.atspi_address {
+                let dump = Runtime::output(AtspiBus::snapshot(
+                    address,
+                    self.atspi_viewport,
+                    self.atspi_scale,
+                ))
+                .await
+                .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
+                if !dump.status.success() {
+                    return Err(CaptureError::target(format!(
+                        "AT-SPI snapshot failed ({}): {}",
+                        dump.status,
+                        String::from_utf8_lossy(&dump.stderr).trim()
+                    )));
+                }
+                let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
+                    CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
+                })?;
+                Some(AtspiTree::finish(parsed))
+            } else {
+                None
+            };
             Ok(Checkpoint {
                 id: id.to_owned(),
                 png,
-                snapshot: None,
+                snapshot,
                 som_png: None,
                 som_marks: None,
             })

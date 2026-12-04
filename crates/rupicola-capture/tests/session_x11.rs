@@ -26,16 +26,19 @@ mod flavour {
 
     use rupicola_capture::{
         flavour::{LinuxX11Backend, run_plan},
-        session::{Environment, Plan, Step, Target, WaitCondition},
+        session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition},
     };
-    use std::{fs, process::Command};
+    use rupicola_protocol::{CoordinateSpace, SnapshotSource, WidgetKind};
+    use std::{fs, path::PathBuf, process::Command};
 
     /// Display numbers, one per test since the tests run in parallel, and distinct from the
     /// one the legacy test uses.
     const CLIP_DISPLAY: u16 = 93 - SLOT;
     const MISSING_TARGET_DISPLAY: u16 = 92 - SLOT;
     const UNSAFE_ID_DISPLAY: u16 = 91 - SLOT;
+    const ATSPI_DISPLAY: u16 = 90 - SLOT;
     const VIEWPORT: [u32; 2] = [320, 240];
+    const GTK4_VIEWPORT: [u32; 2] = [640, 480];
     /// Pause between the two checkpoints, so the clip has some length.
     const CLIP_MS: u64 = 600;
     /// How long the placeholder target lives.
@@ -155,5 +158,69 @@ mod flavour {
         .unwrap_err();
         assert!(error.message.contains("valid id"));
         assert!(!out.exists());
+    }
+
+    #[sync_test]
+    #[async_test]
+    async fn gtk4_app_emits_live_atspi_tree_and_som_overlay() {
+        let gtk4_bin = PathBuf::from("/tmp/rupicola-gtk4-target/debug/gtk4-notes");
+        if !available("Xvfb")
+            || !available("ffmpeg")
+            || !available("dbus-daemon")
+            || !gtk4_bin.is_file()
+        {
+            return;
+        }
+        let out = std::env::temp_dir().join(format!("rupicola-capture-{TAG}-session-x11-atspi"));
+        let _ = fs::remove_dir_all(&out);
+        let mut environment = Environment::new(GTK4_VIEWPORT);
+        environment.ui_tree = UiTreeMode::Interactive;
+        environment.som = true;
+        let plan = Plan {
+            target: Target {
+                command: gtk4_bin.display().to_string(),
+                args: Vec::new(),
+            },
+            environment,
+            steps: vec![Step::Checkpoint {
+                id: "gtk4".to_owned(),
+                full_page: false,
+            }],
+            allow_degraded: false,
+        };
+        let bundle = run_plan(
+            &LinuxX11Backend {
+                display_num: ATSPI_DISPLAY,
+            },
+            &plan,
+            &out,
+        )
+        .await
+        .unwrap();
+        let checkpoint = &bundle.checkpoints[0];
+        let snap = checkpoint
+            .snapshot
+            .as_ref()
+            .expect("AT-SPI snapshot must be captured");
+        assert_eq!(snap.source, SnapshotSource::Atspi);
+        assert_eq!(
+            snap.coordinate_space,
+            CoordinateSpace::Window { origin: [0.0, 0.0] }
+        );
+        let marks = checkpoint
+            .som_marks
+            .as_ref()
+            .expect("SoM index must be populated from live AT-SPI tree");
+        assert!(
+            marks.marks.iter().any(|m| m.kind == WidgetKind::Button),
+            "expected at least one interactive button in AT-SPI SoM marks"
+        );
+        let som_png = checkpoint
+            .som_png
+            .as_ref()
+            .expect("SoM PNG must be rendered");
+        assert!(som_png.is_file());
+        assert!(fs::metadata(som_png).unwrap().len() > 0);
+        let _ = fs::remove_dir_all(&out);
     }
 }
