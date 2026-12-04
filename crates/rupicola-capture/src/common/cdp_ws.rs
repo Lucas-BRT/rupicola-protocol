@@ -136,6 +136,85 @@ fn next_mask(counter: &mut u32) -> [u8; 4] {
     counter.to_be_bytes()
 }
 
+enum FrameRead {
+    Frame(bool, u8, Vec<u8>),
+    Timeout,
+    Eof,
+}
+
+struct ParsedFrame {
+    consumed: usize,
+    fin: bool,
+    opcode: u8,
+    payload: Vec<u8>,
+}
+
+fn try_parse_frame(buf: &[u8]) -> std::io::Result<Option<ParsedFrame>> {
+    use std::io;
+    if buf.len() < 2 {
+        return Ok(None);
+    }
+    let fin = (buf[0] & FIN_BIT) != 0;
+    let opcode = buf[0] & OPCODE_MASK;
+    let masked = (buf[1] & MASK_BIT) != 0;
+    let len7 = buf[1] & LEN_MASK;
+
+    let (mut header_len, payload_len) = if len7 == LEN_16 {
+        if buf.len() < 4 {
+            return Ok(None);
+        }
+        (4, usize::from(u16::from_be_bytes([buf[2], buf[3]])))
+    } else if len7 == LEN_64 {
+        if buf.len() < 10 {
+            return Ok(None);
+        }
+        let len64 = u64::from_be_bytes([
+            buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9],
+        ]);
+        let len = usize::try_from(len64)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "WebSocket frame too large"))?;
+        (10, len)
+    } else {
+        (2, usize::from(len7))
+    };
+
+    let mask = if masked {
+        if buf.len() < header_len + 4 {
+            return Ok(None);
+        }
+        let m = [
+            buf[header_len],
+            buf[header_len + 1],
+            buf[header_len + 2],
+            buf[header_len + 3],
+        ];
+        header_len += 4;
+        Some(m)
+    } else {
+        None
+    };
+
+    let total_len = header_len
+        .checked_add(payload_len)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "WebSocket frame too large"))?;
+    if buf.len() < total_len {
+        return Ok(None);
+    }
+
+    let mut payload = buf[header_len..total_len].to_vec();
+    if let Some(m) = mask {
+        for (i, byte) in payload.iter_mut().enumerate() {
+            *byte ^= m[i % 4];
+        }
+    }
+    Ok(Some(ParsedFrame {
+        consumed: total_len,
+        fin,
+        opcode,
+        payload,
+    }))
+}
+
 #[maybe_async_cfg::maybe(
     idents(
         flavour(sync = "sync", async = "asynchronous"),
@@ -146,10 +225,10 @@ fn next_mask(counter: &mut u32) -> [u8; 4] {
 )]
 pub(crate) mod flavour {
     use super::{
-        ACTIVE_PORT_POLL_MS, DEVTOOLS_ACTIVE_PORT, FIN_BIT, HANDSHAKE_KEY, HEADER_END, LEN_16,
-        LEN_64, LEN_MASK, MASK_BIT, MAX_HANDSHAKE_BYTES, OP_BINARY, OP_CLOSE, OP_CONTINUATION,
-        OP_PING, OP_PONG, OP_TEXT, OPCODE_MASK, READ_CHUNK_BYTES, encode_client_frame, next_mask,
-        parse_devtools_active_port, parse_ws_url,
+        ACTIVE_PORT_POLL_MS, DEVTOOLS_ACTIVE_PORT, FrameRead, HANDSHAKE_KEY, HEADER_END,
+        MAX_HANDSHAKE_BYTES, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT,
+        READ_CHUNK_BYTES, encode_client_frame, next_mask, parse_devtools_active_port, parse_ws_url,
+        try_parse_frame,
     };
     use crate::common::rt::{Child, ReadMessage, Runtime, TcpConnection};
     use crate::session::CaptureError;
@@ -198,6 +277,7 @@ pub(crate) mod flavour {
     pub(crate) struct WsClient {
         conn: TcpConnection,
         buf: Vec<u8>,
+        assembled: Option<Vec<u8>>,
         mask_state: u32,
     }
 
@@ -256,6 +336,7 @@ pub(crate) mod flavour {
             Ok(Self {
                 conn,
                 buf,
+                assembled: None,
                 mask_state: 0x5A17_C0DE,
             })
         }
@@ -269,128 +350,107 @@ pub(crate) mod flavour {
 
         /// Reads the next complete `WebSocket` text or binary message; `None` on close/EOF.
         pub(crate) async fn read_message(&mut self) -> io::Result<Option<Vec<u8>>> {
-            let mut assembled: Option<Vec<u8>> = None;
-            loop {
-                let frame = self.read_frame().await?;
-                let Some((fin, opcode, payload)) = frame else {
-                    return Ok(None);
-                };
-                match opcode {
-                    OP_CLOSE => return Ok(None),
-                    OP_PING => {
-                        let mask = next_mask(&mut self.mask_state);
-                        let pong = encode_client_frame(OP_PONG, &payload, mask);
-                        self.conn.write_all(&pong).await?;
-                    }
-                    OP_PONG => {}
-                    OP_TEXT | OP_BINARY => {
-                        if fin {
-                            return Ok(Some(payload));
-                        }
-                        assembled = Some(payload);
-                    }
-                    OP_CONTINUATION => {
-                        let buf = assembled.as_mut().ok_or_else(|| {
-                            io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                "unexpected WebSocket continuation frame",
-                            )
-                        })?;
-                        buf.extend_from_slice(&payload);
-                        if fin {
-                            return Ok(assembled.take());
-                        }
-                    }
-                    other => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("unsupported WebSocket opcode {other}"),
-                        ));
-                    }
-                }
+            match self.read_message_until(None).await? {
+                ReadMessage::Message(msg) => Ok(Some(msg)),
+                ReadMessage::Eof => Ok(None),
+                ReadMessage::Timeout => unreachable!("unbounded read cannot time out"),
             }
         }
 
-        /// Reads the next `WebSocket` message, returning [`ReadMessage::Timeout`] if no frame
-        /// begins within `timeout`.
+        /// Reads the next `WebSocket` message, returning [`ReadMessage::Timeout`] if a complete
+        /// message is not received within `timeout` while preserving partial frame and fragment
+        /// state.
         #[cfg_attr(unix, allow(dead_code))]
         pub(crate) async fn read_message_timeout(
             &mut self,
             timeout: Duration,
         ) -> io::Result<ReadMessage> {
-            if self.buf.is_empty() {
-                let mut tmp = [0u8; READ_CHUNK_BYTES];
-                match self.conn.read_timeout(&mut tmp, timeout).await? {
-                    None => return Ok(ReadMessage::Timeout),
-                    Some(0) => return Ok(ReadMessage::Eof),
-                    Some(n) => self.buf.extend_from_slice(&tmp[..n]),
+            let deadline = Instant::now() + timeout;
+            self.read_message_until(Some(deadline)).await
+        }
+
+        async fn read_message_until(
+            &mut self,
+            deadline: Option<Instant>,
+        ) -> io::Result<ReadMessage> {
+            loop {
+                match self.read_frame_until(deadline).await? {
+                    FrameRead::Timeout => return Ok(ReadMessage::Timeout),
+                    FrameRead::Eof => {
+                        self.assembled = None;
+                        return Ok(ReadMessage::Eof);
+                    }
+                    FrameRead::Frame(fin, opcode, payload) => match opcode {
+                        OP_CLOSE => {
+                            self.assembled = None;
+                            return Ok(ReadMessage::Eof);
+                        }
+                        OP_PING => {
+                            let mask = next_mask(&mut self.mask_state);
+                            let pong = encode_client_frame(OP_PONG, &payload, mask);
+                            self.conn.write_all(&pong).await?;
+                        }
+                        OP_PONG => {}
+                        OP_TEXT | OP_BINARY => {
+                            if fin {
+                                return Ok(ReadMessage::Message(payload));
+                            }
+                            self.assembled = Some(payload);
+                        }
+                        OP_CONTINUATION => {
+                            let buf = self.assembled.as_mut().ok_or_else(|| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "unexpected WebSocket continuation frame",
+                                )
+                            })?;
+                            buf.extend_from_slice(&payload);
+                            if fin {
+                                let msg = self.assembled.take().unwrap_or_default();
+                                return Ok(ReadMessage::Message(msg));
+                            }
+                        }
+                        other => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("unsupported WebSocket opcode {other}"),
+                            ));
+                        }
+                    },
                 }
-            }
-            match self.read_message().await? {
-                Some(msg) => Ok(ReadMessage::Message(msg)),
-                None => Ok(ReadMessage::Eof),
             }
         }
 
-        async fn read_frame(&mut self) -> io::Result<Option<(bool, u8, Vec<u8>)>> {
-            if self.buf.is_empty() {
-                let mut tmp = [0u8; READ_CHUNK_BYTES];
-                let n = self.conn.read(&mut tmp).await?;
-                if n == 0 {
-                    return Ok(None);
-                }
-                self.buf.extend_from_slice(&tmp[..n]);
-            }
-            let head = self.read_exact_bytes(2).await?;
-            let fin = (head[0] & FIN_BIT) != 0;
-            let opcode = head[0] & OPCODE_MASK;
-            let masked = (head[1] & MASK_BIT) != 0;
-            let len7 = head[1] & LEN_MASK;
-
-            let payload_len = if len7 == LEN_16 {
-                let ext = self.read_exact_bytes(2).await?;
-                usize::from(u16::from_be_bytes([ext[0], ext[1]]))
-            } else if len7 == LEN_64 {
-                let ext = self.read_exact_bytes(8).await?;
-                let len64 = u64::from_be_bytes([
-                    ext[0], ext[1], ext[2], ext[3], ext[4], ext[5], ext[6], ext[7],
-                ]);
-                usize::try_from(len64).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "WebSocket frame too large")
-                })?
-            } else {
-                usize::from(len7)
-            };
-
-            let mask = if masked {
-                let m = self.read_exact_bytes(4).await?;
-                Some([m[0], m[1], m[2], m[3]])
-            } else {
-                None
-            };
-
-            let mut payload = self.read_exact_bytes(payload_len).await?;
-            if let Some(m) = mask {
-                for (i, byte) in payload.iter_mut().enumerate() {
-                    *byte ^= m[i % 4];
-                }
-            }
-            Ok(Some((fin, opcode, payload)))
-        }
-
-        async fn read_exact_bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
+        async fn read_frame_until(&mut self, deadline: Option<Instant>) -> io::Result<FrameRead> {
             let mut tmp = [0u8; READ_CHUNK_BYTES];
-            while self.buf.len() < n {
-                let read = self.conn.read(&mut tmp).await?;
-                if read == 0 {
+            loop {
+                if let Some(frame) = try_parse_frame(&self.buf)? {
+                    self.buf.drain(..frame.consumed);
+                    return Ok(FrameRead::Frame(frame.fin, frame.opcode, frame.payload));
+                }
+                let n = if let Some(limit) = deadline {
+                    let remaining = limit.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Ok(FrameRead::Timeout);
+                    }
+                    match self.conn.read_timeout(&mut tmp, remaining).await? {
+                        Some(n) => n,
+                        None => return Ok(FrameRead::Timeout),
+                    }
+                } else {
+                    self.conn.read(&mut tmp).await?
+                };
+                if n == 0 {
+                    if self.buf.is_empty() {
+                        return Ok(FrameRead::Eof);
+                    }
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
                         "WebSocket stream ended mid-frame",
                     ));
                 }
-                self.buf.extend_from_slice(&tmp[..read]);
+                self.buf.extend_from_slice(&tmp[..n]);
             }
-            Ok(self.buf.drain(..n).collect())
         }
     }
 }
@@ -641,5 +701,83 @@ mod tests {
         assert_eq!(reply, br#"{"id":1,"result":{}}"#);
         assert_eq!(client.read_message().await.unwrap(), None);
         server.join().unwrap();
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn async_ws_client_timeout_enforces_deadline_and_preserves_partial_state() {
+        use crate::common::rt_async::ReadMessage;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf).unwrap();
+            let response = "HTTP/1.1 101 Switching Protocols\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 \r\n";
+            stream.write_all(response.as_bytes()).unwrap();
+
+            // 1. Send a PING, then wait longer than the client timeout so it must time out.
+            stream.write_all(&[FIN_BIT | OP_PING, 0]).unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(120));
+
+            // 2. Send a fragmented text message: first fragment + partial continuation header.
+            stream.write_all(&[OP_TEXT, 3, b'a', b'b', b'c']).unwrap();
+            stream.write_all(&[FIN_BIT | OP_CONTINUATION]).unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(120));
+
+            // 3. Finish the continuation frame; client must assemble "abcdef".
+            stream.write_all(&[3, b'd', b'e', b'f']).unwrap();
+            stream.flush().unwrap();
+
+            let close = [FIN_BIT | OP_CLOSE, 0];
+            stream.write_all(&close).unwrap();
+        });
+
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/timeout-test");
+        let mut client = super::asynchronous::WsClient::connect(&url).await.unwrap();
+
+        let first = client
+            .read_message_timeout(Duration::from_millis(50))
+            .await
+            .unwrap();
+        assert!(matches!(first, ReadMessage::Timeout));
+
+        let second = client
+            .read_message_timeout(Duration::from_millis(120))
+            .await
+            .unwrap();
+        assert!(matches!(second, ReadMessage::Timeout));
+
+        let third = client
+            .read_message_timeout(Duration::from_millis(300))
+            .await
+            .unwrap();
+        match third {
+            ReadMessage::Message(msg) => assert_eq!(msg, b"abcdef"),
+            other => panic!("expected assembled message, got {}", other_label(&other)),
+        }
+
+        let eof = client
+            .read_message_timeout(Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert!(matches!(eof, ReadMessage::Eof));
+        server.join().unwrap();
+    }
+
+    #[cfg(feature = "async")]
+    fn other_label(msg: &crate::common::rt_async::ReadMessage) -> &'static str {
+        match msg {
+            crate::common::rt_async::ReadMessage::Message(_) => "Message",
+            crate::common::rt_async::ReadMessage::Timeout => "Timeout",
+            crate::common::rt_async::ReadMessage::Eof => "Eof",
+        }
     }
 }
