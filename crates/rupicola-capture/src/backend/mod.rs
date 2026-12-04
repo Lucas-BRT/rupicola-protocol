@@ -19,6 +19,7 @@ pub(crate) mod linux_wayland;
 pub(crate) mod linux_x11;
 pub(crate) mod messages;
 pub(crate) mod tool;
+pub(crate) mod vision;
 pub(crate) mod web;
 pub(crate) mod web_driver;
 #[cfg(unix)]
@@ -32,4 +33,5 @@ pub use gtk_broadway::GtkBroadwayBackend;
 pub use linux_wayland::LinuxWaylandBackend;
 #[cfg(unix)]
 pub use linux_x11::LinuxX11Backend;
+pub use vision::{CommandVisionDetector, VisionDetection};
 pub use web::WebBackend;
