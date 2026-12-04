@@ -15,6 +15,7 @@ pub(crate) mod flavour {
     use crate::common::xvfb::flavour::XvfbSession;
     use crate::session::{
         Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, Target,
+        UiTreeMode,
     };
     use std::path::Path;
 
@@ -25,7 +26,7 @@ pub(crate) mod flavour {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Video, Capability::Pointer])
+            Capabilities::of(&[Capability::Video, Capability::Pointer, Capability::UiTree])
         }
 
         async fn start(
@@ -44,7 +45,14 @@ pub(crate) mod flavour {
                 viewport: environment.viewport,
                 scale: environment.scale,
             });
-            let app = Runtime::spawn(Self::app(target, session.display()))
+            let mut app_cmd = Self::app(target, session.display());
+            if environment.ui_tree != UiTreeMode::Off || environment.som {
+                let atspi_addr = session.start_atspi(environment.scale).await?;
+                app_cmd
+                    .env("AT_SPI_BUS_ADDRESS", &atspi_addr)
+                    .env("GTK_A11Y", "atspi");
+            }
+            let app = Runtime::spawn(app_cmd)
                 .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
             session.adopt(app);
             Runtime::sleep(environment.warmup_ms).await;
