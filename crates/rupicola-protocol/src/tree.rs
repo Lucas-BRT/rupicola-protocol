@@ -156,6 +156,55 @@ impl WidgetKind {
             .find_map(|(part, kind)| name.contains(part).then_some(*kind))
             .unwrap_or(Self::Other)
     }
+
+    /// The kind of a Linux AT-SPI accessible node, from its role name (for example
+    /// `"push button"`, `"text"`, `"check box"`, `"frame"`).
+    #[must_use]
+    pub fn from_atspi_role(role: &str) -> Self {
+        const ATSPI_ROLE_RULES: &[(&str, WidgetKind)] = &[
+            ("push button", WidgetKind::Button),
+            ("button", WidgetKind::Button),
+            ("link", WidgetKind::Link),
+            ("text", WidgetKind::TextBox),
+            ("entry", WidgetKind::TextBox),
+            ("password text", WidgetKind::TextBox),
+            ("spin button", WidgetKind::TextBox),
+            ("check box", WidgetKind::Checkbox),
+            ("radio button", WidgetKind::Radio),
+            ("toggle button", WidgetKind::Switch),
+            ("switch", WidgetKind::Switch),
+            ("slider", WidgetKind::Slider),
+            ("combo box", WidgetKind::ComboBox),
+            ("page tab", WidgetKind::Tab),
+            ("menu item", WidgetKind::MenuItem),
+            ("check menu item", WidgetKind::MenuItem),
+            ("radio menu item", WidgetKind::MenuItem),
+            ("menu", WidgetKind::Menu),
+            ("label", WidgetKind::Text),
+            ("static", WidgetKind::Text),
+            ("heading", WidgetKind::Heading),
+            ("image", WidgetKind::Image),
+            ("icon", WidgetKind::Image),
+            ("list item", WidgetKind::ListItem),
+            ("list", WidgetKind::List),
+            ("dialog", WidgetKind::Dialog),
+            ("alert", WidgetKind::Dialog),
+            ("frame", WidgetKind::Window),
+            ("window", WidgetKind::Window),
+            ("panel", WidgetKind::Group),
+            ("filler", WidgetKind::Group),
+            ("scroll pane", WidgetKind::Group),
+            ("tool bar", WidgetKind::Group),
+            ("grouping", WidgetKind::Group),
+            ("page tab list", WidgetKind::Group),
+        ];
+
+        let normalized = role.trim().to_ascii_lowercase();
+        ATSPI_ROLE_RULES
+            .iter()
+            .find_map(|(name, kind)| (normalized == *name).then_some(*kind))
+            .unwrap_or(Self::Other)
+    }
 }
 
 /// Interactive state flags reported by a widget or DOM node.
@@ -646,6 +695,35 @@ mod tests {
             ("android.webkit.WebView", WidgetKind::Other),
         ] {
             assert_eq!(WidgetKind::from_android_class(class), kind, "{class}");
+        }
+    }
+
+    #[test]
+    fn atspi_roles_map_to_kinds() {
+        for (role, kind) in [
+            ("push button", WidgetKind::Button),
+            ("button", WidgetKind::Button),
+            ("text", WidgetKind::TextBox),
+            ("password text", WidgetKind::TextBox),
+            ("check box", WidgetKind::Checkbox),
+            ("radio button", WidgetKind::Radio),
+            ("toggle button", WidgetKind::Switch),
+            ("slider", WidgetKind::Slider),
+            ("combo box", WidgetKind::ComboBox),
+            ("page tab", WidgetKind::Tab),
+            ("menu item", WidgetKind::MenuItem),
+            ("label", WidgetKind::Text),
+            ("heading", WidgetKind::Heading),
+            ("image", WidgetKind::Image),
+            ("list", WidgetKind::List),
+            ("list item", WidgetKind::ListItem),
+            ("dialog", WidgetKind::Dialog),
+            ("frame", WidgetKind::Window),
+            ("panel", WidgetKind::Group),
+            ("scroll pane", WidgetKind::Group),
+            ("unknown-role", WidgetKind::Other),
+        ] {
+            assert_eq!(WidgetKind::from_atspi_role(role), kind, "{role}");
         }
     }
 }
