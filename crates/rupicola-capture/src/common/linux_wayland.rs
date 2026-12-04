@@ -18,7 +18,9 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::common::xvfb::flavour::XvfbSession;
-    use crate::session::{Capabilities, Capability, CaptureError, Environment, Target};
+    use crate::session::{
+        Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, Target,
+    };
     use std::path::Path;
 
     impl LinuxWaylandBackend {
@@ -72,6 +74,14 @@ pub(crate) mod flavour {
         ) -> Result<Box<dyn CaptureSession>, CaptureError> {
             let mut session =
                 XvfbSession::open(self.display_num, environment.viewport, out).await?;
+            session.set_effective_environment(EffectiveEnvironment {
+                backend: self.id().to_owned(),
+                renderer: Some(self.compositor.clone()),
+                renderer_version: None,
+                platform: std::env::consts::OS.to_owned(),
+                viewport: environment.viewport,
+                scale: environment.scale,
+            });
             let scratch = session.scratch().await?;
             let runtime = scratch.join(SCRATCH_DIRS[0]);
             for dir in SCRATCH_DIRS {

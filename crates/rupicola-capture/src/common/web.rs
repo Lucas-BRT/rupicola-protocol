@@ -17,8 +17,8 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, Capability, CaptureError, Checkpoint, Clip, Environment, Target, UiTreeMode,
-        WaitCondition,
+        Capabilities, Capability, CaptureError, Checkpoint, Clip, EffectiveEnvironment,
+        Environment, Target, UiTreeMode, WaitCondition,
     };
     use rupicola_protocol::UiAction;
     use std::path::Path;
@@ -121,6 +121,14 @@ pub(crate) mod flavour {
                 child,
                 artifacts: Artifacts::new(out),
                 tree: environment.ui_tree != UiTreeMode::Off,
+                effective_environment: EffectiveEnvironment {
+                    backend: self.id().to_owned(),
+                    renderer: Some(self.browser_engine.clone()),
+                    renderer_version: None,
+                    platform: std::env::consts::OS.to_owned(),
+                    viewport: environment.viewport,
+                    scale: environment.scale,
+                },
             };
             session
                 .call(&DriverRequest::launch(self, target, environment))
@@ -135,6 +143,7 @@ pub(crate) mod flavour {
         artifacts: Artifacts,
         /// Whether the plan wants the DOM tree with each screenshot.
         tree: bool,
+        effective_environment: EffectiveEnvironment,
     }
 
     impl WebSession {
@@ -168,10 +177,15 @@ pub(crate) mod flavour {
                     full_page,
                 })
                 .await?;
+            let snapshot = reply.tree();
+            if let Some(ref snap) = snapshot {
+                self.effective_environment.viewport = snap.viewport;
+                self.effective_environment.scale = snap.effective_scale();
+            }
             Ok(Checkpoint {
                 id: id.to_owned(),
                 png,
-                snapshot: reply.tree(),
+                snapshot,
             })
         }
 
@@ -242,6 +256,10 @@ pub(crate) mod flavour {
                 mp4,
                 telemetry: None,
             })
+        }
+
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            Some(self.effective_environment.clone())
         }
 
         async fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {

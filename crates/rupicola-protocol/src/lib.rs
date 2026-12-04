@@ -13,7 +13,7 @@ pub use annotation::{
     AnnotationBox, AnnotationKeyframe, AnnotationShape, AnnotationStyle, Easing, LabelPosition,
     TimeRange,
 };
-pub use geometry::Rect;
+pub use geometry::{CoordinateSpace, Rect};
 pub use message::{ProtocolRequest, ProtocolResponse};
 #[cfg(unix)]
 pub use transport::{UnixProtocolClient, serve_once_unix};

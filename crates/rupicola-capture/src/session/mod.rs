@@ -159,6 +159,25 @@ impl Environment {
     }
 }
 
+/// Actual runtime environment observed by a backend during a capture session.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct EffectiveEnvironment {
+    /// Backend identifier that ran the plan (for example `"cdp"`, `"web"`, `"linux-wayland"`).
+    pub backend: String,
+    /// Actual renderer, browser, or compositor name when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<String>,
+    /// Version string reported by the renderer or platform tool when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renderer_version: Option<String>,
+    /// Platform family (`"linux"`, `"windows"`, `"macos"`, `"android"`, etc.).
+    pub platform: String,
+    /// Effective viewport dimensions in logical units.
+    pub viewport: [u32; 2],
+    /// Effective device pixel ratio / scale factor applied during capture.
+    pub scale: f64,
+}
+
 /// A condition a step waits for.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "wait", rename_all = "kebab-case")]

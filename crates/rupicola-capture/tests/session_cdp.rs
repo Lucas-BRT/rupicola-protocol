@@ -4,7 +4,7 @@ use rupicola_capture::{
     asynchronous::{CdpBackend, CdpDiscovery as _, run_plan},
     session::{Environment, NetworkPolicy, Plan, Step, Target, UiTreeMode, WaitCondition},
 };
-use rupicola_protocol::UiAction;
+use rupicola_protocol::{CoordinateSpace, UiAction};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::process::Command;
@@ -882,5 +882,64 @@ async fn cdp_records_video_clip_without_playwright() {
         "expected non-empty MP4 clip at {}",
         clip.mp4.display()
     );
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[tokio::test]
+async fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+
+    let (url, _srv) = serve_html();
+    let out = std::env::temp_dir().join("rupicola-cdp-effective-env-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
+    env.scale = 2.0;
+    env.warmup_ms = 0;
+    env.ui_tree = UiTreeMode::Full;
+    env.network_policy = NetworkPolicy::Unrestricted;
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Visible {
+                    target_id: "css=#toggle".to_owned(),
+                },
+            },
+            Step::Checkpoint {
+                id: "hidpi".to_owned(),
+                full_page: false,
+            },
+        ],
+        allow_degraded: false,
+    };
+
+    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let effective = bundle
+        .effective_environment
+        .as_ref()
+        .expect("CDP backend must report EffectiveEnvironment");
+    assert_eq!(effective.backend, "web-chromium-cdp");
+    assert!(effective.renderer.is_some());
+    assert!(effective.renderer_version.is_some());
+    assert!((effective.scale - 2.0).abs() < f64::EPSILON);
+    assert_eq!(effective.viewport, [800, VIEWPORT_HEIGHT]);
+
+    let snap = bundle.checkpoints[0]
+        .snapshot
+        .as_ref()
+        .expect("checkpoint must include UiSnapshot");
+    assert_eq!(snap.coordinate_space, CoordinateSpace::Viewport);
+    assert_eq!(snap.effective_scale_factor, Some(2.0));
+    assert!((snap.effective_scale() - 2.0).abs() < f64::EPSILON);
+
     let _ = std::fs::remove_dir_all(&out);
 }

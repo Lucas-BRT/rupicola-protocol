@@ -1,6 +1,6 @@
 use super::{
-    Capabilities, Capability, Checkpoint, Clip, DEFAULT_SCALE, Environment, Target, UiTreeMode,
-    WaitCondition,
+    Capabilities, Capability, Checkpoint, Clip, DEFAULT_SCALE, EffectiveEnvironment, Environment,
+    Target, UiTreeMode, WaitCondition,
 };
 use super::{CaptureError, checked_id};
 use rupicola_protocol::UiAction;
@@ -157,4 +157,7 @@ pub struct Bundle {
     pub clips: Vec<Clip>,
     /// Requests skipped because the plan allowed a degraded run.
     pub warnings: Vec<String>,
+    /// Actual runtime environment observed by the backend, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_environment: Option<EffectiveEnvironment>,
 }

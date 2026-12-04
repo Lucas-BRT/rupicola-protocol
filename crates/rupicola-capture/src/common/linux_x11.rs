@@ -13,7 +13,9 @@ pub(crate) mod flavour {
     use crate::common::rt::Runtime;
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::common::xvfb::flavour::XvfbSession;
-    use crate::session::{Capabilities, Capability, CaptureError, Environment, Target};
+    use crate::session::{
+        Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, Target,
+    };
     use std::path::Path;
 
     #[cfg_attr(feature = "async", async_trait::async_trait)]
@@ -34,6 +36,14 @@ pub(crate) mod flavour {
         ) -> Result<Box<dyn CaptureSession>, CaptureError> {
             let mut session =
                 XvfbSession::open(self.display_num, environment.viewport, out).await?;
+            session.set_effective_environment(EffectiveEnvironment {
+                backend: self.id().to_owned(),
+                renderer: Some("xvfb".to_owned()),
+                renderer_version: None,
+                platform: std::env::consts::OS.to_owned(),
+                viewport: environment.viewport,
+                scale: environment.scale,
+            });
             let app = Runtime::spawn(Self::app(target, session.display()))
                 .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
             session.adopt(app);

@@ -18,8 +18,8 @@ pub(crate) mod flavour {
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, Capability, CaptureError, Checkpoint, Clip, Environment, Target,
-        WaitCondition,
+        Capabilities, Capability, CaptureError, Checkpoint, Clip, EffectiveEnvironment,
+        Environment, Target, WaitCondition,
     };
     use rupicola_protocol::UiAction;
     use std::path::Path;
@@ -126,6 +126,14 @@ pub(crate) mod flavour {
 
         async fn stop_recording(&mut self, id: &str) -> Result<Clip, CaptureError> {
             self.inner.stop_recording(id).await
+        }
+
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            self.inner.effective_environment().map(|mut env| {
+                "linux-gtk4-broadway".clone_into(&mut env.backend);
+                env.renderer = Some("gtk4-broadway".to_owned());
+                env
+            })
         }
 
         async fn finish(self: Box<Self>) -> Result<(), CaptureError> {

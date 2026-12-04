@@ -10,8 +10,8 @@ mod flavour {
     use crate::common::runner::flavour::run_plan;
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
     use crate::session::{
-        Capabilities, CaptureError, Checkpoint, Clip, Environment, Target, UiTreeMode,
-        WaitCondition,
+        Capabilities, CaptureError, Checkpoint, Clip, EffectiveEnvironment, Environment, Target,
+        UiTreeMode, WaitCondition,
     };
     use crate::session::{Capability, ErrorClass, Plan, Step};
     #[allow(unused_imports)]
@@ -37,6 +37,8 @@ mod flavour {
             title: Some(SECRET.to_owned()),
             viewport: [800, 600],
             scale_factor: 1.0,
+            effective_scale_factor: None,
+            coordinate_space: rupicola_protocol::CoordinateSpace::Viewport,
             timestamp_ms: 0,
             source: SnapshotSource::Dom,
             root: WidgetNode {
@@ -72,11 +74,13 @@ mod flavour {
         capabilities: Capabilities,
         journal: Calls,
         fail_on: Option<&'static str>,
+        effective_environment: Option<EffectiveEnvironment>,
     }
 
     struct FakeSession {
         journal: Calls,
         fail_on: Option<&'static str>,
+        effective_environment: Option<EffectiveEnvironment>,
     }
 
     impl FakeSession {
@@ -118,6 +122,9 @@ mod flavour {
                 telemetry: None,
             })
         }
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            self.effective_environment.clone()
+        }
         async fn finish(self: Box<Self>) -> Result<(), CaptureError> {
             self.note("finish".to_owned())
         }
@@ -141,6 +148,7 @@ mod flavour {
             Ok(Box::new(FakeSession {
                 journal: Arc::clone(&self.journal),
                 fail_on: self.fail_on,
+                effective_environment: self.effective_environment.clone(),
             }))
         }
     }
@@ -189,6 +197,7 @@ mod flavour {
             capabilities,
             journal: Arc::clone(&journal.0),
             fail_on,
+            effective_environment: None,
         };
         (backend, journal)
     }
@@ -471,5 +480,41 @@ mod flavour {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(opt_in_args.iter().any(|a| a == "--no-sandbox"));
+    }
+
+    #[sync_test]
+    #[async_test]
+    async fn run_plan_records_effective_environment_in_bundle_and_omits_when_none() {
+        let (backend_none, _) = fake(SCREENSHOT_ONLY, None);
+        let p = plan(
+            vec![Step::Checkpoint {
+                id: "shot".to_owned(),
+                full_page: false,
+            }],
+            false,
+        );
+        let bundle_none = run_plan(&backend_none, &p, Path::new(".")).await.unwrap();
+        assert_eq!(bundle_none.effective_environment, None);
+        let serialized_none = serde_json::to_value(&bundle_none).unwrap();
+        assert!(serialized_none.get("effective_environment").is_none());
+
+        let expected = EffectiveEnvironment {
+            backend: "fake".to_owned(),
+            renderer: Some("HeadlessChrome".to_owned()),
+            renderer_version: Some("130.0.0.0".to_owned()),
+            platform: "linux".to_owned(),
+            viewport: VIEWPORT,
+            scale: 2.0,
+        };
+        let (mut backend_some, _) = fake(SCREENSHOT_ONLY, None);
+        backend_some.effective_environment = Some(expected.clone());
+        let bundle_some = run_plan(&backend_some, &p, Path::new(".")).await.unwrap();
+        assert_eq!(bundle_some.effective_environment, Some(expected));
+        let serialized_some = serde_json::to_value(&bundle_some).unwrap();
+        assert_eq!(serialized_some["effective_environment"]["scale"], 2.0);
+        assert_eq!(
+            serialized_some["effective_environment"]["renderer"],
+            "HeadlessChrome"
+        );
     }
 }

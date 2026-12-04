@@ -211,6 +211,8 @@ impl AndroidDump {
             title: None,
             viewport: [density.logical(screen[0]), density.logical(screen[1])],
             scale_factor: scale,
+            effective_scale_factor: Some(scale),
+            coordinate_space: rupicola_protocol::CoordinateSpace::Screen,
             timestamp_ms,
             source: SnapshotSource::Uiautomator,
             root,

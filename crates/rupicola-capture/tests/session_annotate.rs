@@ -90,6 +90,14 @@ mod flavour {
         )
         .await
         .unwrap();
+        let effective = bundle
+            .effective_environment
+            .as_ref()
+            .expect("X11 backend must report EffectiveEnvironment");
+        assert_eq!(effective.backend, "linux-x11-xvfb");
+        assert_eq!(effective.renderer.as_deref(), Some("xvfb"));
+        assert_eq!(effective.viewport, VIEWPORT);
+        assert!((effective.scale - 1.0).abs() < f64::EPSILON);
         let boxes = [AnnotationBox {
             bounds: Rect {
                 x: 24.0,
