@@ -32,7 +32,12 @@ pub(crate) mod flavour {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Video, Capability::UiTree, Capability::Pointer])
+            Capabilities::of(&[
+                Capability::Video,
+                Capability::UiTree,
+                Capability::Pointer,
+                Capability::Actions,
+            ])
         }
 
         async fn start(
@@ -86,8 +91,49 @@ pub(crate) mod flavour {
     impl AndroidSession {
         fn unsupported() -> CaptureError {
             CaptureError::environment(
-                "this backend only supports wait-ms, click-at, drag, and swipe actions",
+                "this backend only supports wait-ms, click, double-click, click-at, drag, and swipe actions",
             )
+        }
+
+        async fn tap_px(&self, x: i32, y: i32) -> Result<(), CaptureError> {
+            let cmd = self.backend.tap(x, y);
+            let status = Runtime::status(cmd)
+                .await
+                .map_err(|e| CaptureError::environment(format!("run {ADB} input tap: {e}")))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(CaptureError::target(format!(
+                    "adb input tap exited with {status}"
+                )))
+            }
+        }
+
+        async fn resolve_target_center(
+            &mut self,
+            target_id: &str,
+        ) -> Result<[i32; 2], CaptureError> {
+            let output = Runtime::output(self.backend.screencap())
+                .await
+                .map_err(|e| CaptureError::environment(format!("run {ADB} screencap: {e}")))?;
+            let screen = png_size(&output.stdout)
+                .ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))?;
+            let tree = self.view_tree(screen).await?;
+            let node = tree
+                .find_by_id(target_id)
+                .or_else(|| find_by_label(&tree.root, target_id))
+                .ok_or_else(|| {
+                    CaptureError::target(format!(
+                        "target '{target_id}' not found in Android UI Automator tree"
+                    ))
+                })?;
+            let [x, y, w, h] = node
+                .bounds
+                .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
+            Ok([
+                i32::try_from(x + w / 2).unwrap_or(0),
+                i32::try_from(y + h / 2).unwrap_or(0),
+            ])
         }
 
         #[expect(
@@ -156,25 +202,25 @@ pub(crate) mod flavour {
     impl CaptureSession for AndroidSession {
         async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
             const DEFAULT_SWIPE_DURATION_MS: u64 = 250;
+            const DOUBLE_TAP_GAP_MS: u64 = 80;
             match action {
                 UiAction::WaitMs { ms } => {
                     Runtime::sleep(*ms).await;
                     Ok(())
                 }
+                UiAction::Click { target_id } => {
+                    let [x, y] = self.resolve_target_center(target_id).await?;
+                    self.tap_px(x, y).await
+                }
+                UiAction::DoubleClick { target_id } => {
+                    let [x, y] = self.resolve_target_center(target_id).await?;
+                    self.tap_px(x, y).await?;
+                    Runtime::sleep(DOUBLE_TAP_GAP_MS).await;
+                    self.tap_px(x, y).await
+                }
                 UiAction::ClickAt { x, y } => {
-                    let cmd = self
-                        .backend
-                        .tap(self.to_device_px(*x), self.to_device_px(*y));
-                    let status = Runtime::status(cmd).await.map_err(|e| {
-                        CaptureError::environment(format!("run {ADB} input tap: {e}"))
-                    })?;
-                    if status.success() {
-                        Ok(())
-                    } else {
-                        Err(CaptureError::target(format!(
-                            "adb input tap exited with {status}"
-                        )))
-                    }
+                    self.tap_px(self.to_device_px(*x), self.to_device_px(*y))
+                        .await
                 }
                 UiAction::Swipe {
                     from,
@@ -323,5 +369,20 @@ pub(crate) mod flavour {
             self.discard_recording().await;
             Ok(())
         }
+    }
+
+    fn find_by_label<'a>(
+        node: &'a rupicola_protocol::WidgetNode,
+        label: &str,
+    ) -> Option<&'a rupicola_protocol::WidgetNode> {
+        if node.label.as_deref() == Some(label) {
+            return Some(node);
+        }
+        for child in &node.children {
+            if let Some(found) = find_by_label(child, label) {
+                return Some(found);
+            }
+        }
+        None
     }
 }
