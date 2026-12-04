@@ -29,6 +29,7 @@ pub(crate) mod flavour {
         };
         let mut session = backend.start(&plan.target, &plan.environment, out).await?;
         let outcome = play(session.as_mut(), plan, &preflight.missing, &mut bundle).await;
+        bundle.effective_environment = session.effective_environment();
         let finished = session.finish().await;
         outcome?;
         finished?;

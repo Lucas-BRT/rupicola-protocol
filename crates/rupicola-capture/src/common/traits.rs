@@ -8,7 +8,8 @@
 )]
 pub(crate) mod flavour {
     use crate::session::{
-        Capabilities, CaptureError, Checkpoint, Clip, Environment, Target, WaitCondition,
+        Capabilities, CaptureError, Checkpoint, Clip, EffectiveEnvironment, Environment, Target,
+        WaitCondition,
     };
     use rupicola_protocol::UiAction;
     use std::path::Path;
@@ -53,6 +54,11 @@ pub(crate) mod flavour {
         ///
         /// Fails when no recording is running or it cannot be finished.
         async fn stop_recording(&mut self, id: &str) -> Result<Clip, CaptureError>;
+
+        /// Actual runtime environment observed by this session, when known.
+        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+            None
+        }
 
         /// Stops the target and everything started for it. Called exactly once, even after
         /// a failed step.
