@@ -198,6 +198,10 @@ mod flavour {
         .await
         .unwrap();
         let checkpoint = &bundle.checkpoints[0];
+        let timing = checkpoint
+            .timing
+            .expect("X11 AT-SPI backend must record CaptureTiming");
+        assert!(timing.tree_skew_ms.is_some());
         let snap = checkpoint
             .snapshot
             .as_ref()

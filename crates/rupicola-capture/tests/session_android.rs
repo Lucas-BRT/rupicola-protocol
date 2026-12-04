@@ -171,6 +171,10 @@ mod flavour {
         assert!(effective.scale > 0.0);
 
         let checkpoint = &bundle.checkpoints[0];
+        let timing = checkpoint
+            .timing
+            .expect("Android backend must record CaptureTiming");
+        assert!(timing.tree_skew_ms.is_some());
         let snap = checkpoint.snapshot.as_ref().expect("a view hierarchy");
         assert_eq!(snap.coordinate_space, CoordinateSpace::Screen);
         assert_eq!(snap.effective_scale_factor, Some(snap.scale_factor));

@@ -157,6 +157,11 @@ pub(crate) mod flavour {
             .flatten();
         // Whatever the backend collected, the plan decides what is kept.
         checkpoint.snapshot = plan.environment.ui_tree.apply(checkpoint.snapshot);
+        if let Some(ref timing) = checkpoint.timing
+            && let Some(warning) = timing.high_skew_warning(id)
+        {
+            bundle.warnings.push(warning);
+        }
         if let Some(ref snap) = som_source {
             apply_som_overlay(id, &mut checkpoint, snap, &mut bundle.warnings).await;
         }

@@ -16,10 +16,13 @@ pub(crate) mod flavour {
     use crate::backend::xvfb::{PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS};
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
-    use crate::session::{CaptureError, Checkpoint, Clip, EffectiveEnvironment, WaitCondition};
+    use crate::session::{
+        CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment, WaitCondition,
+    };
     use rupicola_protocol::{UiAction, UiSnapshot};
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
+    use std::time::Instant;
 
     /// A running Xvfb display with the session's processes on it.
     pub(crate) struct XvfbSession {
@@ -208,6 +211,7 @@ pub(crate) mod flavour {
         }
 
         async fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
+            let shot_start = Instant::now();
             let png = self.artifacts.png(id)?;
             let mut command = self.screen.grab(false);
             command.args(["-frames:v", "1"]).arg(&png);
@@ -221,7 +225,11 @@ pub(crate) mod flavour {
                     String::from_utf8_lossy(&output.stderr).trim()
                 )));
             }
-            let snapshot = if let Some(ref address) = self.atspi_address {
+            let shot_done = Instant::now();
+            let screenshot_ms =
+                u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
+            let (snapshot, tree_ms, tree_skew_ms) = if let Some(ref address) = self.atspi_address {
+                let tree_start = Instant::now();
                 let dump = Runtime::output(AtspiBus::snapshot(
                     address,
                     self.atspi_viewport,
@@ -239,9 +247,14 @@ pub(crate) mod flavour {
                 let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
                     CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
                 })?;
-                Some(AtspiTree::finish(parsed))
+                let tree_done = Instant::now();
+                let elapsed = u64::try_from(tree_done.duration_since(tree_start).as_millis())
+                    .unwrap_or(u64::MAX);
+                let skew = u64::try_from(tree_done.duration_since(shot_done).as_millis())
+                    .unwrap_or(u64::MAX);
+                (Some(AtspiTree::finish(parsed)), Some(elapsed), Some(skew))
             } else {
-                None
+                (None, None, None)
             };
             Ok(Checkpoint {
                 id: id.to_owned(),
@@ -249,6 +262,11 @@ pub(crate) mod flavour {
                 snapshot,
                 som_png: None,
                 som_marks: None,
+                timing: Some(CaptureTiming {
+                    screenshot_ms,
+                    tree_ms,
+                    tree_skew_ms,
+                }),
             })
         }
 

@@ -197,6 +197,39 @@ pub enum WaitCondition {
     Text { text: String },
 }
 
+/// Maximum acceptable skew in milliseconds between screenshot capture and UI tree
+/// extraction before emitting a temporal-drift warning.
+const HIGH_TREE_SKEW_WARNING_MS: u64 = 500;
+
+/// Measured timing between screenshot pixel capture and UI tree extraction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CaptureTiming {
+    /// Milliseconds spent capturing the screenshot PNG.
+    pub screenshot_ms: u64,
+    /// Milliseconds spent extracting the UI tree, when a tree was collected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_ms: Option<u64>,
+    /// Elapsed milliseconds from the end of screenshot capture to the end of tree extraction.
+    /// High values indicate possible frame-vs-tree drift during animations or transitions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_skew_ms: Option<u64>,
+}
+
+impl CaptureTiming {
+    /// Returns a warning if `tree_skew_ms` exceeded [`HIGH_TREE_SKEW_WARNING_MS`].
+    #[must_use]
+    pub fn high_skew_warning(&self, checkpoint_id: &str) -> Option<String> {
+        let skew = self.tree_skew_ms?;
+        if skew > HIGH_TREE_SKEW_WARNING_MS {
+            return Some(format!(
+                "checkpoint '{checkpoint_id}' UI tree skew was {skew} ms (above {HIGH_TREE_SKEW_WARNING_MS} ms threshold; screenshot took {} ms)",
+                self.screenshot_ms
+            ));
+        }
+        None
+    }
+}
+
 /// One screenshot, with the UI tree when the backend has one.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Checkpoint {
@@ -209,6 +242,9 @@ pub struct Checkpoint {
     /// Deterministic `mark_id -> WidgetNode.id` index when `environment.som` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub som_marks: Option<SomIndex>,
+    /// Measured screenshot and UI tree extraction timing for temporal-drift checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<CaptureTiming>,
 }
 
 /// Minimum ratio of effective FPS to requested FPS before emitting a low-FPS warning.
@@ -310,5 +346,26 @@ mod tests {
             }),
         };
         assert_eq!(ok.low_fps_warning(), None);
+    }
+
+    #[test]
+    fn high_skew_warning_triggers_only_above_threshold() {
+        let fast = CaptureTiming {
+            screenshot_ms: 42,
+            tree_ms: Some(180),
+            tree_skew_ms: Some(180),
+        };
+        assert_eq!(fast.high_skew_warning("shot"), None);
+
+        let slow = CaptureTiming {
+            screenshot_ms: 55,
+            tree_ms: Some(740),
+            tree_skew_ms: Some(740),
+        };
+        let warning = slow
+            .high_skew_warning("shot")
+            .expect("expected high-skew warning");
+        assert!(warning.contains("740 ms"));
+        assert!(warning.contains("55 ms"));
     }
 }

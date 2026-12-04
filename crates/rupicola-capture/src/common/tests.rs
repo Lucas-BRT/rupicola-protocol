@@ -113,6 +113,7 @@ mod flavour {
                 snapshot: Some(snapshot()),
                 som_png: None,
                 som_marks: None,
+                timing: None,
             })
         }
         async fn start_recording(&mut self) -> Result<(), CaptureError> {
