@@ -943,3 +943,59 @@ async fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
 
     let _ = std::fs::remove_dir_all(&out);
 }
+
+#[tokio::test]
+async fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+
+    let html = r#"<!doctype html>
+<html>
+<body>
+  <div style="display:none">Save</div>
+  <div style="visibility:hidden">Save</div>
+  <div><button id="real-save" onclick="document.getElementById('out').textContent='Saved!'">Save</button></div>
+  <p id="out">Idle</p>
+  <script>const decoy = "Save";</script>
+</body>
+</html>"#;
+
+    let (url, _srv) = serve_page(html);
+    let out = std::env::temp_dir().join("rupicola-cdp-text-visibility-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([640, 480]);
+    env.warmup_ms = 0;
+    env.network_policy = NetworkPolicy::Unrestricted;
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Visible {
+                    target_id: "text=save".to_owned(),
+                },
+            },
+            Step::Action {
+                action: UiAction::Click {
+                    target_id: "text=save".to_owned(),
+                },
+            },
+            Step::Wait {
+                condition: WaitCondition::Text {
+                    text: "saved!".to_owned(),
+                },
+            },
+        ],
+        allow_degraded: false,
+    };
+
+    run_plan(&backend, &plan, &out).await.unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+}
