@@ -13,7 +13,9 @@ pub(crate) mod flavour {
     use crate::backend::artifacts::Artifacts;
     use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
     use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
-    use crate::backend::xvfb::{PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS};
+    use crate::backend::xvfb::{
+        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS,
+    };
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
     use crate::session::{
@@ -160,6 +162,62 @@ pub(crate) mod flavour {
             Ok(())
         }
 
+        async fn drag_pointer(
+            &mut self,
+            from: [i32; 2],
+            to: [i32; 2],
+            steps: u32,
+        ) -> Result<(), CaptureError> {
+            let status = Runtime::status(self.screen.drag(from, to, steps))
+                .await
+                .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
+            if !status.success() {
+                return Err(Screen::pointer_failed(status));
+            }
+            self.pointer = to;
+            Ok(())
+        }
+
+        async fn resolve_atspi_center(
+            &self,
+            target_id: &str,
+        ) -> Result<Option<[i32; 2]>, CaptureError> {
+            let Some(ref address) = self.atspi_address else {
+                return Ok(None);
+            };
+            let dump = Runtime::output(AtspiBus::snapshot(
+                address,
+                self.atspi_viewport,
+                self.atspi_scale,
+            ))
+            .await
+            .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
+            if !dump.status.success() {
+                return Err(CaptureError::target(format!(
+                    "AT-SPI snapshot failed ({}): {}",
+                    dump.status,
+                    String::from_utf8_lossy(&dump.stderr).trim()
+                )));
+            }
+            let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
+                CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
+            })?;
+            let tree = AtspiTree::finish(parsed);
+            let node = tree
+                .find_by_id(target_id)
+                .or_else(|| find_by_label(&tree.root, target_id))
+                .ok_or_else(|| {
+                    CaptureError::target(format!("target '{target_id}' not found in AT-SPI tree"))
+                })?;
+            let [x, y, w, h] = node
+                .bounds
+                .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
+            Ok(Some([
+                i32::try_from(x + w / 2).unwrap_or(0),
+                i32::try_from(y + h / 2).unwrap_or(0),
+            ]))
+        }
+
         /// Stops everything the session started, the last started first.
         async fn shutdown(&mut self) {
             if let Some(mut recording) = self.recording.take() {
@@ -192,6 +250,29 @@ pub(crate) mod flavour {
     #[cfg_attr(feature = "async", async_trait::async_trait)]
     impl CaptureSession for XvfbSession {
         async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
+            match action {
+                UiAction::Click { target_id } => {
+                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
+                        return self.pointer_input(at, BUTTON_LEFT, 1).await;
+                    }
+                }
+                UiAction::DoubleClick { target_id } => {
+                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
+                        return self.pointer_input(at, BUTTON_LEFT, 2).await;
+                    }
+                }
+                UiAction::RightClick { target_id } => {
+                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
+                        return self.pointer_input(at, BUTTON_RIGHT, 1).await;
+                    }
+                }
+                UiAction::Hover { target_id } => {
+                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
+                        return self.pointer_input(at, 0, 0).await;
+                    }
+                }
+                _ => {}
+            }
             for step in Screen::moves(action, self.pointer)? {
                 match step {
                     PointerMove::Input {
@@ -199,6 +280,9 @@ pub(crate) mod flavour {
                         button,
                         repeats,
                     } => self.pointer_input(at, button, repeats).await?,
+                    PointerMove::Drag { from, to, steps } => {
+                        self.drag_pointer(from, to, steps).await?;
+                    }
                     PointerMove::Pause { ms } => Runtime::sleep(ms).await,
                 }
             }
@@ -324,5 +408,20 @@ pub(crate) mod flavour {
             self.shutdown().await;
             Ok(())
         }
+    }
+
+    fn find_by_label<'a>(
+        node: &'a rupicola_protocol::WidgetNode,
+        label: &str,
+    ) -> Option<&'a rupicola_protocol::WidgetNode> {
+        if node.label.as_deref() == Some(label) {
+            return Some(node);
+        }
+        for child in &node.children {
+            if let Some(found) = find_by_label(child, label) {
+                return Some(found);
+            }
+        }
+        None
     }
 }

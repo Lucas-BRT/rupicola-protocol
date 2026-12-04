@@ -62,7 +62,12 @@ pub(crate) mod flavour {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Video, Capability::Pointer, Capability::UiTree])
+            Capabilities::of(&[
+                Capability::Video,
+                Capability::Pointer,
+                Capability::UiTree,
+                Capability::Actions,
+            ])
         }
 
         /// Runs a nested compositor in its own window on a virtual X display, so the target

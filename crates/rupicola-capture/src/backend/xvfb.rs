@@ -20,14 +20,16 @@ pub(crate) const RECORDING_FILE: &str = ".recording.mp4";
 const SCROLL_NOTCH_PX: f64 = 40.0;
 /// Largest pointer coordinate sent to the X server.
 const MAX_COORDINATE: f64 = 65_535.0;
-/// X11 pointer buttons: left click and the four wheel directions.
-const BUTTON_LEFT: u8 = 1;
+/// X11 pointer buttons: left, right, and the four wheel directions.
+pub(crate) const BUTTON_LEFT: u8 = 1;
+pub(crate) const BUTTON_RIGHT: u8 = 3;
 const BUTTON_WHEEL_UP: u8 = 4;
 const BUTTON_WHEEL_DOWN: u8 = 5;
 const BUTTON_WHEEL_LEFT: u8 = 6;
 const BUTTON_WHEEL_RIGHT: u8 = 7;
+const DEFAULT_DRAG_STEPS: u32 = 8;
 const NO_UI_TREE_ACTION: &str =
-    "this backend has no UI tree: use click-at, scroll without a target or wait-ms";
+    "this backend has no UI tree: use click-at, drag, swipe, scroll without a target or wait-ms";
 /// Moves the pointer to `x y`, then presses and releases `button` `repeats` times (once
 /// per wheel notch). Arguments: x, y, button (0 = move only), repeats.
 const POINTER_SCRIPT: &str = r#"
@@ -44,6 +46,28 @@ if button:
     for _ in range(repeats):
         xt.XTestFakeButtonEvent(display, button, 1, 0)
         xt.XTestFakeButtonEvent(display, button, 0, 0)
+x11.XSync(display, 0)
+x11.XCloseDisplay(display)
+"#;
+
+/// Drags the left mouse button from `(x1, y1)` to `(x2, y2)` in `steps` interpolated moves.
+const DRAG_SCRIPT: &str = r#"
+import sys, ctypes as c
+x11 = c.CDLL("libX11.so.6")
+xt = c.CDLL("libXtst.so.6")
+x11.XOpenDisplay.restype = c.c_void_p
+display = c.c_void_p(x11.XOpenDisplay(None))
+if not display:
+    raise SystemExit("cannot open the display")
+x1, y1, x2, y2, steps = map(int, sys.argv[1:6])
+steps = max(1, steps)
+xt.XTestFakeMotionEvent(display, -1, x1, y1, 0)
+xt.XTestFakeButtonEvent(display, 1, 1, 0)
+for i in range(1, steps + 1):
+    x = round(x1 + (x2 - x1) * i / steps)
+    y = round(y1 + (y2 - y1) * i / steps)
+    xt.XTestFakeMotionEvent(display, -1, x, y, 0)
+xt.XTestFakeButtonEvent(display, 1, 0, 0)
 x11.XSync(display, 0)
 x11.XCloseDisplay(display)
 "#;
@@ -65,6 +89,12 @@ pub(crate) enum PointerMove {
         at: [i32; 2],
         button: u8,
         repeats: u32,
+    },
+    /// Drags the left button from `from` to `to` across `steps` moves.
+    Drag {
+        from: [i32; 2],
+        to: [i32; 2],
+        steps: u32,
     },
     /// Waits.
     Pause { ms: u64 },
@@ -152,6 +182,24 @@ impl Screen {
         command
     }
 
+    /// The command that drags the left pointer button from `from` to `to` in `steps` moves.
+    pub(crate) fn drag(&self, from: [i32; 2], to: [i32; 2], steps: u32) -> Command {
+        let mut command = Command::new("python3");
+        command
+            .args(["-c", DRAG_SCRIPT])
+            .args([
+                from[0].to_string(),
+                from[1].to_string(),
+                to[0].to_string(),
+                to[1].to_string(),
+                steps.max(1).to_string(),
+            ])
+            .env("DISPLAY", &self.display)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
     /// The pointer moves that carry out `action`, with the pointer now at `pointer`.
     ///
     /// # Errors
@@ -166,6 +214,16 @@ impl Screen {
                 at: [pixel(*x), pixel(*y)],
                 button: BUTTON_LEFT,
                 repeats: 1,
+            }]),
+            UiAction::Drag { from, to, steps } => Ok(vec![PointerMove::Drag {
+                from: [pixel(from[0]), pixel(from[1])],
+                to: [pixel(to[0]), pixel(to[1])],
+                steps: steps.unwrap_or(DEFAULT_DRAG_STEPS).max(1),
+            }]),
+            UiAction::Swipe { from, to, .. } => Ok(vec![PointerMove::Drag {
+                from: [pixel(from[0]), pixel(from[1])],
+                to: [pixel(to[0]), pixel(to[1])],
+                steps: DEFAULT_DRAG_STEPS,
             }]),
             UiAction::Scroll {
                 target_id: None,
@@ -209,5 +267,49 @@ impl Screen {
         CaptureError::environment(format!(
             "pointer input failed ({status}); it needs python3, libX11 and libXtst"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moves_maps_drag_and_swipe_to_pointer_drag() {
+        let drag = Screen::moves(
+            &UiAction::Drag {
+                from: [10.0, 20.0],
+                to: [110.0, 220.0],
+                steps: Some(4),
+            },
+            [0, 0],
+        )
+        .unwrap();
+        assert_eq!(
+            drag,
+            vec![PointerMove::Drag {
+                from: [10, 20],
+                to: [110, 220],
+                steps: 4,
+            }]
+        );
+
+        let swipe = Screen::moves(
+            &UiAction::Swipe {
+                from: [50.0, 300.0],
+                to: [50.0, 80.0],
+                duration_ms: Some(200),
+            },
+            [0, 0],
+        )
+        .unwrap();
+        assert_eq!(
+            swipe,
+            vec![PointerMove::Drag {
+                from: [50, 300],
+                to: [50, 80],
+                steps: DEFAULT_DRAG_STEPS,
+            }]
+        );
     }
 }

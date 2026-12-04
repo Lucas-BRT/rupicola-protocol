@@ -26,7 +26,12 @@ pub(crate) mod flavour {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Video, Capability::Pointer, Capability::UiTree])
+            Capabilities::of(&[
+                Capability::Video,
+                Capability::Pointer,
+                Capability::UiTree,
+                Capability::Actions,
+            ])
         }
 
         async fn start(
