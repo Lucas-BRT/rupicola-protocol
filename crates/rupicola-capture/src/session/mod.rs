@@ -293,8 +293,13 @@ impl Clip {
             let gap_note = telemetry
                 .max_raw_gap_ms
                 .map_or_else(String::new, |gap| format!(", max raw gap {gap:.0} ms"));
+            let static_note = if telemetry.dropped_frames == 0 {
+                " (damage-driven screencast; static periods emit no new frames)"
+            } else {
+                ""
+            };
             return Some(format!(
-                "clip '{}' recorded {:.1} fps ({} encoded, {} raw, {} dropped over {:.0} ms{gap_note}), below requested {:.1} fps",
+                "clip '{}' averaged {:.1} fps ({} encoded, {} raw, {} dropped over {:.0} ms{gap_note}), below requested {:.1} fps{static_note}",
                 self.id,
                 telemetry.effective_fps,
                 telemetry.encoded_frames,
@@ -331,6 +336,23 @@ mod tests {
         assert!(warning.contains("13.2 fps"));
         assert!(warning.contains("62.5 fps"));
         assert!(warning.contains("max raw gap 650 ms"));
+        assert!(warning.contains("static periods emit no new frames"));
+
+        let dropped = Clip {
+            id: "dropped".to_owned(),
+            mp4: PathBuf::from("dropped.mp4"),
+            telemetry: Some(ClipTelemetry {
+                raw_frames: 40,
+                dropped_frames: 20,
+                encoded_frames: 20,
+                duration_ms: 1000.0,
+                effective_fps: 20.0,
+                requested_fps: Some(62.5),
+                max_raw_gap_ms: Some(45.0),
+            }),
+        };
+        let dropped_warning = dropped.low_fps_warning().expect("expected dropped warning");
+        assert!(!dropped_warning.contains("static periods"));
 
         let ok = Clip {
             id: "fast".to_owned(),
