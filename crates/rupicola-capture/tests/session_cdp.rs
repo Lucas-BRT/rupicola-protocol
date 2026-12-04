@@ -99,17 +99,38 @@ const TRANSITION_PROJECTS_HTML: &str = r#"<!doctype html>
 /// Whether a missing browser is a failure instead of a skip, as it is in CI.
 fn browser_required() -> bool {
     std::env::var_os("RUPICOLA_REQUIRE_BROWSER").is_some_and(|value| !value.is_empty())
+        || deps_required()
+}
+
+/// Whether missing tools (like `ffmpeg` / `ffprobe`) are a failure instead of a skip.
+fn deps_required() -> bool {
+    std::env::var_os("RUPICOLA_REQUIRE_DEPS").is_some_and(|value| !value.is_empty())
 }
 
 /// The browser to test with; `None` skips the test when none is installed, unless
-/// `RUPICOLA_REQUIRE_BROWSER` is set.
+/// `RUPICOLA_REQUIRE_BROWSER` or `RUPICOLA_REQUIRE_DEPS` is set.
 async fn browser() -> Option<CdpBackend> {
     let backend = CdpBackend::discover().await;
     assert!(
         backend.is_some() || !browser_required(),
         "no Chromium-family browser found, and RUPICOLA_REQUIRE_BROWSER is set"
     );
+    if backend.is_none() {
+        eprintln!("SKIP: no Chromium-family browser found");
+    }
     backend
+}
+
+fn require_tool(tool: &str) -> bool {
+    if Command::new(tool).arg("-version").output().is_ok() {
+        return true;
+    }
+    assert!(
+        !deps_required(),
+        "required tool `{tool}` is missing, and RUPICOLA_REQUIRE_DEPS is set"
+    );
+    eprintln!("SKIP: `{tool}` is not installed");
+    false
 }
 
 fn png_height(path: &std::path::Path) -> u32 {
@@ -427,7 +448,7 @@ async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions(
     let Some(backend) = browser().await else {
         return;
     };
-    if Command::new("ffprobe").arg("-version").output().is_err() {
+    if !require_tool("ffprobe") {
         return;
     }
 
@@ -554,7 +575,7 @@ async fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
     let Some(backend) = browser().await else {
         return;
     };
-    if Command::new("ffmpeg").arg("-version").output().is_err() {
+    if !require_tool("ffmpeg") {
         return;
     }
 
@@ -697,7 +718,7 @@ async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     let Some(backend) = browser().await else {
         return;
     };
-    if Command::new("ffprobe").arg("-version").output().is_err() {
+    if !require_tool("ffprobe") {
         return;
     }
 
@@ -760,7 +781,7 @@ async fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
     let Some(backend) = browser().await else {
         return;
     };
-    if Command::new("ffprobe").arg("-version").output().is_err() {
+    if !require_tool("ffprobe") {
         return;
     }
 
