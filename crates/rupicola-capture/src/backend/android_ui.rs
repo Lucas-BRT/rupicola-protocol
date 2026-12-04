@@ -201,6 +201,8 @@ impl AndroidDump {
                 },
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: converted,
             }
         };
@@ -280,6 +282,8 @@ impl AndroidDump {
             },
             style_hint: None,
             style: None,
+            confidence: None,
+            interactable: None,
             children: node
                 .children
                 .iter()

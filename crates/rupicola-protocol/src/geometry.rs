@@ -90,4 +90,30 @@ impl Rect {
         let px_h = (self.height * scale).max(MIN_PIXEL_EXTENT).round() as u32;
         [px_x, px_y, px_w, px_h]
     }
+
+    /// Intersection-over-Union (`IoU`) with `other` in `[0.0, 1.0]`.
+    ///
+    /// Returns `0.0` when either rectangle is invalid or the two do not overlap.
+    #[must_use]
+    pub fn iou(&self, other: &Self) -> f64 {
+        if !self.is_valid() || !other.is_valid() {
+            return 0.0;
+        }
+        let x1 = self.x.max(other.x);
+        let y1 = self.y.max(other.y);
+        let x2 = (self.x + self.width).min(other.x + other.width);
+        let y2 = (self.y + self.height).min(other.y + other.height);
+        let inter_w = (x2 - x1).max(0.0);
+        let inter_h = (y2 - y1).max(0.0);
+        let inter = inter_w * inter_h;
+        if inter <= 0.0 {
+            return 0.0;
+        }
+        let union = self.width * self.height + other.width * other.height - inter;
+        if union <= 0.0 {
+            0.0
+        } else {
+            (inter / union).clamp(0.0, 1.0)
+        }
+    }
 }

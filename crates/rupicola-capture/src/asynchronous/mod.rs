@@ -14,6 +14,6 @@ pub use crate::common::annotate::asynchronous::{
 };
 pub use crate::common::cdp::asynchronous::CdpDiscovery;
 pub use crate::common::probe::asynchronous::probe_environment;
-pub use crate::common::runner::asynchronous::run_plan;
-pub use crate::common::traits::asynchronous::{CaptureBackend, CaptureSession};
+pub use crate::common::runner::asynchronous::{run_plan, run_plan_with_vision};
+pub use crate::common::traits::asynchronous::{CaptureBackend, CaptureSession, VisionDetector};
 pub use crate::common::web::asynchronous::WebDiscovery;

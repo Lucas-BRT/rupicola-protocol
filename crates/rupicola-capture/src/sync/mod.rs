@@ -13,6 +13,6 @@ pub use crate::common::annotate::sync::{
 };
 pub use crate::common::cdp::sync::CdpDiscovery;
 pub use crate::common::probe::sync::probe_environment;
-pub use crate::common::runner::sync::run_plan;
-pub use crate::common::traits::sync::{CaptureBackend, CaptureSession};
+pub use crate::common::runner::sync::{run_plan, run_plan_with_vision};
+pub use crate::common::traits::sync::{CaptureBackend, CaptureSession, VisionDetector};
 pub use crate::common::web::sync::WebDiscovery;

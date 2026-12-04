@@ -7,8 +7,8 @@
     async(feature = "async", drop_attrs(sync_test))
 )]
 mod flavour {
-    use crate::common::runner::flavour::run_plan;
-    use crate::common::traits::flavour::{CaptureBackend, CaptureSession};
+    use crate::common::runner::flavour::{run_plan, run_plan_with_vision};
+    use crate::common::traits::flavour::{CaptureBackend, CaptureSession, VisionDetector};
     use crate::session::{
         Capabilities, CaptureError, Checkpoint, Clip, EffectiveEnvironment, Environment, Target,
         UiTreeMode, WaitCondition,
@@ -59,6 +59,8 @@ mod flavour {
                 },
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: Vec::new(),
             },
         }
@@ -546,6 +548,8 @@ mod flavour {
                 state: visible,
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: vec![],
             },
             WidgetNode {
@@ -558,6 +562,8 @@ mod flavour {
                 state: visible,
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: vec![],
             },
         ];
@@ -581,5 +587,83 @@ mod flavour {
         let bundle = run_plan(&backend, &p, Path::new(".")).await.unwrap();
         assert!(bundle.checkpoints[0].som_png.is_none());
         assert!(bundle.checkpoints[0].som_marks.is_none());
+    }
+
+    struct FakeVisionDetector {
+        result: UiSnapshot,
+    }
+
+    #[cfg_attr(feature = "async", async_trait::async_trait)]
+    impl VisionDetector for FakeVisionDetector {
+        async fn detect(
+            &self,
+            _png: &Path,
+            _viewport: [u32; 2],
+            _scale: f64,
+        ) -> Result<UiSnapshot, CaptureError> {
+            Ok(self.result.clone())
+        }
+    }
+
+    #[sync_test]
+    #[async_test]
+    async fn run_plan_with_vision_supports_fallback_and_hybrid_fusion() {
+        let visible = WidgetState {
+            visible: true,
+            enabled: true,
+            ..WidgetState::default()
+        };
+        let mut vision_snap = snapshot();
+        vision_snap.source = SnapshotSource::Vision;
+        vision_snap.root.children = vec![WidgetNode {
+            id: "canvas-icon".to_owned(),
+            role: "icon".to_owned(),
+            kind: WidgetKind::Image,
+            label: Some("Brush".to_owned()),
+            value: None,
+            bounds: Rect {
+                x: 400.0,
+                y: 300.0,
+                width: 32.0,
+                height: 32.0,
+            },
+            state: visible,
+            style_hint: None,
+            style: None,
+            confidence: Some(0.94),
+            interactable: Some(true),
+            children: vec![],
+        }];
+        let detector = FakeVisionDetector {
+            result: vision_snap,
+        };
+
+        let mut p = plan(
+            vec![Step::Checkpoint {
+                id: "hybrid".to_owned(),
+                full_page: false,
+            }],
+            false,
+        );
+        p.environment.ui_tree = UiTreeMode::Full;
+
+        // Hybrid path: backend has native tree + vision adds non-overlapping icon.
+        let (full_backend, _) = fake(FULL, None);
+        let hybrid_bundle =
+            run_plan_with_vision(&full_backend, &p, Path::new("."), Some(&detector))
+                .await
+                .unwrap();
+        let snap = hybrid_bundle.checkpoints[0].snapshot.as_ref().unwrap();
+        assert_eq!(snap.source, SnapshotSource::Hybrid);
+        assert!(snap.find_by_id("canvas-icon").is_some());
+
+        // Fallback path: backend lacks Capability::UiTree, vision satisfies preflight.
+        let (no_tree_backend, _) = fake(SCREENSHOT_ONLY, None);
+        let fallback_bundle =
+            run_plan_with_vision(&no_tree_backend, &p, Path::new("."), Some(&detector))
+                .await
+                .unwrap();
+        let fallback_snap = fallback_bundle.checkpoints[0].snapshot.as_ref().unwrap();
+        assert!(fallback_snap.find_by_id("canvas-icon").is_some());
     }
 }
