@@ -934,6 +934,38 @@ pub(crate) mod flavour {
                 )
                 .await?;
             self.session_id = Self::text(&attached, "sessionId")?;
+            self.apply_environment(environment).await?;
+            if self.network_policy == NetworkPolicy::PublicOnly {
+                self.request(
+                    true,
+                    "Fetch.enable",
+                    json!({ "patterns": [{ "urlPattern": "*" }] }),
+                )
+                .await?;
+            }
+            let navigated = self
+                .request_within(true, "Page.navigate", json!({ "url": url }), startup)
+                .await?;
+            if let Some(why) = navigated.get("errorText").and_then(Value::as_str) {
+                return Err(CaptureError::target(format!("{url} did not load: {why}")));
+            }
+            self.until("cdpLoaded()", "the page to load").await?;
+            let _ = self.request(true, "Page.bringToFront", json!({})).await;
+            let _ = self
+                .request(
+                    true,
+                    "Emulation.setFocusEmulationEnabled",
+                    json!({ "enabled": true }),
+                )
+                .await;
+            Runtime::sleep(environment.warmup_ms).await;
+            Ok(())
+        }
+
+        async fn apply_environment(
+            &mut self,
+            environment: &Environment,
+        ) -> Result<(), CaptureError> {
             let [width, height] = environment.viewport;
             self.request(
                 true,
@@ -975,30 +1007,27 @@ pub(crate) mod flavour {
                     )
                     .await;
             }
-            if self.network_policy == NetworkPolicy::PublicOnly {
+            if let Some(timezone) = &environment.timezone {
                 self.request(
                     true,
-                    "Fetch.enable",
-                    json!({ "patterns": [{ "urlPattern": "*" }] }),
+                    "Emulation.setTimezoneOverride",
+                    json!({ "timezoneId": timezone }),
                 )
                 .await?;
             }
-            let navigated = self
-                .request_within(true, "Page.navigate", json!({ "url": url }), startup)
-                .await?;
-            if let Some(why) = navigated.get("errorText").and_then(Value::as_str) {
-                return Err(CaptureError::target(format!("{url} did not load: {why}")));
-            }
-            self.until("cdpLoaded()", "the page to load").await?;
-            let _ = self.request(true, "Page.bringToFront", json!({})).await;
-            let _ = self
-                .request(
+            if let Some(zoom) = environment.zoom {
+                if !zoom.is_finite() || zoom <= 0.0 {
+                    return Err(CaptureError::environment(format!(
+                        "environment zoom must be finite and > 0, got {zoom}"
+                    )));
+                }
+                self.request(
                     true,
-                    "Emulation.setFocusEmulationEnabled",
-                    json!({ "enabled": true }),
+                    "Emulation.setPageScaleFactor",
+                    json!({ "pageScaleFactor": zoom }),
                 )
-                .await;
-            Runtime::sleep(environment.warmup_ms).await;
+                .await?;
+            }
             Ok(())
         }
 

@@ -999,3 +999,54 @@ async fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_ins
     run_plan(&backend, &plan, &out).await.unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
+
+#[tokio::test]
+async fn cdp_applies_environment_zoom_and_timezone_overrides() {
+    let Some(backend) = browser().await else {
+        return;
+    };
+
+    let html = r#"<!doctype html>
+<html>
+<body>
+  <div id="tz"></div>
+  <script>
+    document.getElementById('tz').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  </script>
+</body>
+</html>"#;
+
+    let (url, _srv) = serve_page(html);
+    let out = std::env::temp_dir().join("rupicola-cdp-zoom-timezone-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
+    env.warmup_ms = 0;
+    env.zoom = Some(1.25);
+    env.timezone = Some("UTC".to_owned());
+    env.network_policy = NetworkPolicy::Unrestricted;
+
+    let plan = Plan {
+        target: Target {
+            command: url,
+            args: Vec::new(),
+        },
+        environment: env,
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Text {
+                    text: "UTC".to_owned(),
+                },
+            },
+            Step::Checkpoint {
+                id: "zoom-tz".to_owned(),
+                full_page: false,
+            },
+        ],
+        allow_degraded: false,
+    };
+
+    run_plan(&backend, &plan, &out).await.unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+}
