@@ -39,7 +39,7 @@ class DriverError extends Error {
 function isForbiddenIpv4(ip) {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
+  const [a, b, c] = parts;
   return (
     a === 0 ||
     a === 10 ||
@@ -47,22 +47,56 @@ function isForbiddenIpv4(ip) {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
     (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
     a >= 224
   );
+}
+
+function isForbiddenIpv4Hextets(hi, lo) {
+  const ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  return isForbiddenIpv4(ip);
+}
+
+function expandIpv6Hextets(ip) {
+  const [leftRaw, rightRaw] = ip.split('::');
+  if (ip.split('::').length > 2) return null;
+  const left = leftRaw ? leftRaw.split(':').filter(Boolean) : [];
+  const right = rightRaw !== undefined && rightRaw !== '' ? rightRaw.split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (rightRaw === undefined && left.length !== 8) return null;
+  if (rightRaw !== undefined && missing < 0) return null;
+  const full = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+  if (full.length !== 8) return null;
+  return full.map((h) => Number.parseInt(h, 16));
 }
 
 function isForbiddenIp(rawIp) {
   const ip = rawIp.toLowerCase();
   if (net.isIPv4(ip)) return isForbiddenIpv4(ip);
   if (!net.isIPv6(ip)) return true;
-  if (ip === '::1' || ip === '::' || ip.startsWith('fe80:') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('ff')) {
-    return true;
-  }
   if (ip.startsWith('::ffff:')) {
     const mapped = ip.slice('::ffff:'.length);
     if (net.isIPv4(mapped)) return isForbiddenIpv4(mapped);
   }
+  const seg = expandIpv6Hextets(ip);
+  if (!seg || seg.some(Number.isNaN)) return true;
+  const allZero = seg.every((v) => v === 0);
+  const isLoopback = seg.slice(0, 7).every((v) => v === 0) && seg[7] === 1;
+  if (allZero || isLoopback) return true;
+  if ((seg[0] & 0xfe00) === 0xfc00) return true; // fc00::/7
+  if ((seg[0] & 0xffc0) === 0xfe80 || (seg[0] & 0xffc0) === 0xfec0) return true; // fe80::/10, fec0::/10
+  if ((seg[0] & 0xff00) === 0xff00) return true; // ff00::/8
+  if (seg[0] === 0x0100 && seg[1] === 0 && seg[2] === 0 && seg[3] === 0) return true; // 100::/64
+  if (seg[0] === 0x2001 && seg[1] === 0x0db8) return true; // 2001:db8::/32
+  if (seg[0] === 0x0064 && seg[1] === 0xff9b && seg[2] === 0x0001) return true; // 64:ff9b:1::/48
+  if (seg[0] === 0x0064 && seg[1] === 0xff9b && seg[2] === 0 && seg[3] === 0 && seg[4] === 0 && seg[5] === 0) {
+    return isForbiddenIpv4Hextets(seg[6], seg[7]);
+  }
+  if (seg[0] === 0x2002) return isForbiddenIpv4Hextets(seg[1], seg[2]);
   return false;
 }
 

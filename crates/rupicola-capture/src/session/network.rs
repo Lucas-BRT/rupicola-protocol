@@ -16,8 +16,13 @@ pub enum NetworkPolicy {
     #[default]
     Unrestricted,
     /// Only `http://` and `https://` targets resolving exclusively to public IP addresses are
-    /// permitted (blocks loopback, RFC1918 private networks, link-local / cloud metadata, and
-    /// userinfo credentials on initial navigation, redirects, and subresources).
+    /// permitted (blocks loopback, RFC1918 private networks, link-local / cloud metadata, IANA
+    /// special-purpose ranges, and userinfo credentials on initial navigation, redirects, and
+    /// subresources).
+    ///
+    /// Note: without a filtering proxy, hostname-based URLs remain subject to DNS rebinding
+    /// between preflight resolution and the browser's own connection, and CDP `Fetch.enable`
+    /// only covers the attached page session (not independent workers or popups).
     PublicOnly,
 }
 
@@ -87,25 +92,56 @@ impl NetworkPolicy {
 
 fn is_public_v4(ip: Ipv4Addr) -> bool {
     let octets = ip.octets();
+    let is_this_network = octets[0] == 0;
     let is_cgnat = octets[0] == CGNAT_FIRST_OCTET
         && (CGNAT_MIN_SECOND_OCTET..=CGNAT_MAX_SECOND_OCTET).contains(&octets[1]);
-    !(ip.is_loopback()
+    let is_ietf_protocol = octets[0] == 192 && octets[1] == 0 && octets[2] == 0;
+    let is_benchmarking = octets[0] == 198 && (18..=19).contains(&octets[1]);
+    let is_reserved = octets[0] >= 240;
+    !(is_this_network
+        || ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
         || ip.is_broadcast()
         || ip.is_multicast()
         || ip.is_documentation()
-        || is_cgnat)
+        || is_cgnat
+        || is_ietf_protocol
+        || is_benchmarking
+        || is_reserved)
+}
+
+fn ipv4_from_segments(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo))
 }
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
+    let seg = ip.segments();
+    let is_nat64_well_known = seg[0] == 0x0064
+        && seg[1] == 0xff9b
+        && seg[2] == 0
+        && seg[3] == 0
+        && seg[4] == 0
+        && seg[5] == 0;
+    let is_nat64_local = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001;
+    let is_discard = seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0;
+    let is_documentation = seg[0] == 0x2001 && seg[1] == 0x0db8;
+    let is_6to4 = seg[0] == 0x2002;
+    let is_site_local = (seg[0] & 0xffc0) == 0xfec0;
+
     !(ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         || ip.is_unique_local()
         || ip.is_unicast_link_local()
-        || ip.to_ipv4_mapped().is_some_and(|v4| !is_public_v4(v4)))
+        || is_nat64_local
+        || is_discard
+        || is_documentation
+        || is_site_local
+        || ip.to_ipv4_mapped().is_some_and(|v4| !is_public_v4(v4))
+        || (is_nat64_well_known && !is_public_v4(ipv4_from_segments(seg[6], seg[7])))
+        || (is_6to4 && !is_public_v4(ipv4_from_segments(seg[1], seg[2]))))
 }
 
 fn parse_port(port: &str) -> Result<u16, CaptureError> {
@@ -158,4 +194,60 @@ fn split_authority(authority: &str, default_port: u16) -> Result<(String, u16), 
         return Ok((host.to_owned(), parse_port(port_str)?));
     }
     Ok((authority.to_owned(), default_port))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_ip_table_rejects_iana_special_purpose_and_embedded_private_ranges() {
+        let cases: &[(&str, bool)] = &[
+            ("93.184.216.34", true),
+            ("1.1.1.1", true),
+            ("0.0.0.0", false),
+            ("0.10.0.1", false),
+            ("10.0.0.1", false),
+            ("100.64.0.1", false),
+            ("127.0.0.1", false),
+            ("169.254.169.254", false),
+            ("172.16.0.1", false),
+            ("192.0.0.1", false),
+            ("192.0.2.1", false),
+            ("192.168.1.1", false),
+            ("198.18.0.1", false),
+            ("198.19.255.254", false),
+            ("198.51.100.1", false),
+            ("203.0.113.1", false),
+            ("224.0.0.1", false),
+            ("240.0.0.1", false),
+            ("255.255.255.255", false),
+            ("2606:2800:220:1:248:1893:25c8:1946", true),
+            ("::", false),
+            ("::1", false),
+            ("::ffff:127.0.0.1", false),
+            ("::ffff:93.184.216.34", true),
+            ("64:ff9b::10.0.0.1", false),
+            ("64:ff9b::93.184.216.34", true),
+            ("64:ff9b:1::1", false),
+            ("100::1", false),
+            ("2001:db8::1", false),
+            ("2002:7f00:0001::1", false), // 6to4 -> 127.0.0.1
+            ("2002:0a00:0001::1", false), // 6to4 -> 10.0.0.1
+            ("2002:5db8:d822::1", true),  // 6to4 -> 93.184.216.34
+            ("fc00::1", false),
+            ("fe80::1", false),
+            ("fec0::1", false),
+            ("ff02::1", false),
+        ];
+
+        for &(raw, expected_public) in cases {
+            let ip: IpAddr = raw.parse().unwrap();
+            assert_eq!(
+                NetworkPolicy::is_public_ip(ip),
+                expected_public,
+                "unexpected is_public_ip({raw})"
+            );
+        }
+    }
 }
