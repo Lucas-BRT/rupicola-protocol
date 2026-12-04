@@ -73,5 +73,6 @@ jobs:
           "RUPICOLA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: cargo nextest run --locked --workspace
         env:
-          # A missing browser fails the CDP tests instead of skipping them.
+          # A missing browser or media tool fails the CDP tests instead of skipping them.
           RUPICOLA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
+          RUPICOLA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
