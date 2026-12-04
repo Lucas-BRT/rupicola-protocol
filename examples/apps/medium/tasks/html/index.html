@@ -5,31 +5,128 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tasks CRUD · Rupicola Example</title>
   <style>
-    :root { --bg: #f6f2eb; --surface: #fffdf9; --ink: #221c17; --muted: #6c5f53; --line: #dfd5c7; --accent: #c24518; --accent-ink: #ffffff; --ok: #2e6b4e; }
+    :root {
+      --bg: #f6f4f0;
+      --surface: #fbfaf7;
+      --badge: #ebe7df;
+      --ink: #1d1b18;
+      --ink-secondary: #57524a;
+      --muted: #6b655c;
+      --line: #dedad2;
+      --line-strong: #d5d0c7;
+      --accent: #c24518;
+      --accent-hover: #a83a13;
+      --accent-ink: #fbfaf7;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--ink); display: grid; place-items: center; min-height: 100vh; padding: 1.5rem; }
-    .app { width: min(100%, 40rem); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 1.5rem; box-shadow: 0 12px 32px rgba(34,28,23,.08); display: grid; gap: 1rem; }
-    header { display: flex; justify-content: space-between; align-items: baseline; }
-    h1 { margin: 0; font-size: 1.5rem; }
-    .badge { font-family: monospace; font-size: .8rem; color: var(--muted); }
-    form { display: flex; gap: .5rem; }
-    input[type="text"] { flex: 1; padding: .6rem .8rem; border: 1.5px solid var(--line); border-radius: 10px; font-size: .95rem; }
-    button { padding: .6rem 1rem; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 600; }
-    button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-    .filters { display: flex; gap: .4rem; }
-    .filters button[aria-pressed="true"] { background: #fbece3; color: #a53610; border-color: #e6b49e; }
-    ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-    li { display: flex; align-items: center; gap: .7rem; padding: .65rem .2rem; border-bottom: 1px solid var(--line); }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: 1.5rem;
+    }
+    .app {
+      width: min(100%, 40rem);
+      display: grid;
+      gap: 1rem;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .badge {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--badge);
+      border-radius: 4px;
+      padding: 0.2rem 0.5rem;
+    }
+    form { display: flex; gap: 0.5rem; }
+    input[type="text"] {
+      flex: 1;
+      padding: 0.5rem 0.6875rem;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: 4px;
+      font-size: 0.9375rem;
+    }
+    input[type="text"]:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    button {
+      padding: 0.5rem 0.875rem;
+      border-radius: 4px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      font-size: 0.875rem;
+      font-weight: 500;
+    }
+    button:hover { background: var(--badge); color: var(--ink); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent-hover);
+      font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); color: var(--accent-ink); }
+    .filters { display: flex; gap: 0.4rem; }
+    .filters button[aria-pressed="true"] {
+      background: var(--badge);
+      color: var(--ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .sheet {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.75rem 0.875rem;
+      border-bottom: 1px solid #ece8e0;
+    }
+    li:last-child { border-bottom: none; }
     li.done span { text-decoration: line-through; color: var(--muted); }
-    li span { flex: 1; }
-    .del { color: #9c2b2b; border-color: transparent; background: transparent; padding: .3rem .55rem; }
-    .empty { color: var(--muted); text-align: center; padding: 1.25rem 0; }
+    li span { flex: 1; font-size: 0.875rem; }
+    input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+    .del {
+      color: var(--muted);
+      border-color: transparent;
+      background: transparent;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.8125rem;
+    }
+    .del:hover { color: #9c2b2b; background: #f5e6e4; }
+    .empty { color: var(--muted); font-size: 0.875rem; padding: 1.25rem 0.875rem; }
   </style>
 </head>
 <body>
   <main class="app" id="app-root">
     <header>
-      <h1>Tasks CRUD</h1>
+      <h1>Tasks</h1>
       <span class="badge" id="counter">3 items</span>
     </header>
     <form id="add-form">
@@ -41,7 +138,9 @@
       <button type="button" data-filter="active" aria-pressed="false">Active</button>
       <button type="button" data-filter="done" aria-pressed="false">Completed</button>
     </div>
-    <ul id="task-list"></ul>
+    <div class="sheet">
+      <ul id="task-list"></ul>
+    </div>
   </main>
   <script>
     let tasks = [
@@ -53,6 +152,10 @@
     const list = document.getElementById("task-list");
     const counter = document.getElementById("counter");
 
+    function esc(s) {
+      return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
     function render() {
       const visible = tasks.filter(t => filter === "all" ? true : filter === "active" ? !t.done : t.done);
       counter.textContent = `${tasks.filter(t => !t.done).length} remaining · ${tasks.length} total`;
@@ -62,9 +165,9 @@
       }
       list.innerHTML = visible.map(t => `
         <li class="${t.done ? 'done' : ''}" data-id="${t.id}">
-          <input type="checkbox" ${t.done ? 'checked' : ''} aria-label="Toggle ${t.title}" />
-          <span>${t.title}</span>
-          <button type="button" class="del" aria-label="Delete ${t.title}">Delete</button>
+          <input type="checkbox" ${t.done ? 'checked' : ''} aria-label="Toggle ${esc(t.title)}" />
+          <span>${esc(t.title)}</span>
+          <button type="button" class="del" aria-label="Delete ${esc(t.title)}">Delete</button>
         </li>
       `).join("");
     }

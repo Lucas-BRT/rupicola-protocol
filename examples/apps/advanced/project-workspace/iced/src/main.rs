@@ -1,9 +1,36 @@
+use iced::border::Radius;
 use iced::widget::{
     button, checkbox, column, container, pick_list, progress_bar, row, scrollable, slider, text,
     text_input,
 };
-use iced::{Element, Length};
+use iced::{Border, Color, Element, Font, Length, Theme};
 use serde::{Deserialize, Serialize};
+
+const PAPER: Color = Color::from_rgb(0.965, 0.957, 0.941); // #f6f4f0
+const SHEET: Color = Color::from_rgb(0.984, 0.980, 0.969); // #fbfaf7
+const BORDER_LIGHT: Color = Color::from_rgb(0.871, 0.855, 0.824); // #dedad2
+const INK: Color = Color::from_rgb(0.114, 0.106, 0.094); // #1d1b18
+const INK_MUTED: Color = Color::from_rgb(0.420, 0.396, 0.361); // #6b655c
+const TERRACOTTA: Color = Color::from_rgb(0.761, 0.271, 0.094); // #c24518
+
+const DARK_BG: Color = Color::from_rgb(0.098, 0.090, 0.082); // #191715
+const DARK_SHEET: Color = Color::from_rgb(0.133, 0.122, 0.110); // #221f1c
+const DARK_BORDER: Color = Color::from_rgb(0.220, 0.200, 0.184); // #38332f
+const DARK_INK: Color = Color::from_rgb(0.910, 0.890, 0.855); // #e8e3da
+const DARK_MUTED: Color = Color::from_rgb(0.620, 0.588, 0.545); // #9e968b
+const DARK_TERRACOTTA: Color = Color::from_rgb(0.851, 0.357, 0.169); // #d95b2b
+
+fn sheet_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(if dark { DARK_SHEET } else { SHEET }.into()),
+        border: Border {
+            color: if dark { DARK_BORDER } else { BORDER_LIGHT },
+            width: 1.0,
+            radius: Radius::from(6.0),
+        },
+        ..container::Style::default()
+    }
+}
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -151,23 +178,40 @@ fn update(state: &mut Workspace, msg: Message) {
     }
 }
 fn view(state: &Workspace) -> Element<'_, Message> {
+    let dark = state.dark;
+    let muted = if dark { DARK_MUTED } else { INK_MUTED };
+    let tab = |label: &'static str, page: Page| {
+        let btn = button(text(label))
+            .padding([7, 14])
+            .on_press(Message::Page(page));
+        if state.page == page {
+            btn.style(button::primary)
+        } else {
+            btn.style(button::secondary)
+        }
+    };
     let nav = row![
-        button("Overview").on_press(Message::Page(Page::Overview)),
-        button("Projects").on_press(Message::Page(Page::Projects)),
-        button("Settings").on_press(Message::Page(Page::Settings))
+        tab("Overview", Page::Overview),
+        tab("Projects", Page::Projects),
+        tab("Settings", Page::Settings)
     ]
-    .spacing(10);
+    .spacing(8);
     let content = match state.page {
         Page::Overview => {
             let metric = |label: &'static str, value: usize| {
-                container(column![text(label).size(16), text(value).size(32)].spacing(8))
-                    .padding(20)
-                    .width(Length::Fill)
-                    .style(container::rounded_box)
+                container(
+                    column![
+                        text(label).size(12).color(muted),
+                        text(value).size(28).font(Font::MONOSPACE)
+                    ]
+                    .spacing(6),
+                )
+                .padding(18)
+                .width(Length::Fill)
+                .style(sheet_style(dark))
             };
             column![
-                text("AT A GLANCE").size(12),
-                text("Overview").size(30),
+                text("Overview").size(22),
                 row![
                     metric("Projects", state.projects.len()),
                     metric(
@@ -187,33 +231,45 @@ fn view(state: &Workspace) -> Element<'_, Message> {
                             .count()
                     )
                 ]
-                .spacing(2),
-                text("Recent projects").size(22),
-                column(
-                    state.projects.iter().rev().take(5).map(|p| text(format!(
-                        "{}  —  {}",
-                        p.name, p.status
-                    ))
-                    .into())
-                )
-                .spacing(12)
+                .spacing(12),
+                text("Recent projects").size(16),
+                column(state.projects.iter().rev().take(5).map(|p| {
+                    container(
+                        row![
+                            text(&p.name).size(14).width(Length::Fill),
+                            text(&p.status).size(12).font(Font::MONOSPACE).color(muted)
+                        ]
+                        .spacing(12),
+                    )
+                    .padding([12, 16])
+                    .width(Length::Fill)
+                    .style(sheet_style(dark))
+                    .into()
+                }))
+                .spacing(8)
             ]
             .spacing(16)
         }
         Page::Projects => {
             let mut list = column![
-                text("WORK QUEUE").size(12),
-                text("Projects").size(30),
-                button("Add project").on_press(Message::Edit(None)),
                 row![
-                    text_input("Search projects", &state.search).on_input(Message::Search),
+                    text("Projects").size(22).width(Length::Fill),
+                    button("Add project")
+                        .padding([8, 14])
+                        .on_press(Message::Edit(None))
+                ]
+                .align_y(iced::Alignment::Center),
+                row![
+                    text_input("Search projects", &state.search)
+                        .on_input(Message::Search)
+                        .width(Length::Fill),
                     pick_list(
                         ["All statuses", "Planned", "In progress", "Completed"].map(str::to_string),
                         Some(state.filter.clone()),
                         Message::Filter
                     )
                 ]
-                .spacing(12)
+                .spacing(10)
             ]
             .spacing(12);
             for (i, p) in state.projects.iter().enumerate().filter(|(_, p)| {
@@ -221,101 +277,132 @@ fn view(state: &Workspace) -> Element<'_, Message> {
                     && (state.filter == "All statuses" || p.status == state.filter)
             }) {
                 list = list.push(
-                    column![
-                        row![
-                            text(&p.name).width(Length::Fill),
-                            button(p.status.as_str()).on_press(Message::CycleStatus(i)),
-                            button("Edit").on_press(Message::Edit(Some(i))),
-                            button("Delete").on_press(Message::Remove(i))
+                    container(
+                        column![
+                            row![
+                                text(&p.name).size(14).width(Length::Fill),
+                                button(p.status.as_str())
+                                    .style(button::secondary)
+                                    .on_press(Message::CycleStatus(i)),
+                                button("Edit")
+                                    .style(button::secondary)
+                                    .on_press(Message::Edit(Some(i))),
+                                button("Delete")
+                                    .style(button::danger)
+                                    .on_press(Message::Remove(i))
+                            ]
+                            .spacing(8)
+                            .align_y(iced::Alignment::Center),
+                            row![
+                                slider(0..=100, p.progress, move |v| Message::Progress(i, v)),
+                                text(format!("{}%", p.progress))
+                                    .size(12)
+                                    .font(Font::MONOSPACE)
+                                    .color(muted)
+                            ]
+                            .spacing(12)
+                            .align_y(iced::Alignment::Center),
+                            progress_bar(0.0..=100.0, f32::from(p.progress))
                         ]
-                        .spacing(12),
-                        row![
-                            slider(0..=100, p.progress, move |v| Message::Progress(i, v)),
-                            text(format!("{}%", p.progress))
-                        ]
-                        .spacing(12),
-                        progress_bar(0.0..=100.0, f32::from(p.progress))
-                    ]
-                    .spacing(if state.compact { 3 } else { 8 }),
+                        .spacing(if state.compact { 6 } else { 10 }),
+                    )
+                    .padding(if state.compact { [10, 14] } else { [14, 16] })
+                    .width(Length::Fill)
+                    .style(sheet_style(dark)),
                 );
             }
             list
         }
         Page::Settings => column![
-            text("PREFERENCES").size(12),
-            text("Settings").size(30),
-            checkbox(state.compact)
-                .label("Compact project list")
-                .on_toggle(Message::Compact),
-            text("Projects and settings are stored locally.")
+            text("Settings").size(22),
+            container(
+                column![
+                    checkbox(state.compact)
+                        .label("Compact project list")
+                        .on_toggle(Message::Compact),
+                    text("Projects and settings are stored locally.")
+                        .size(12)
+                        .color(muted)
+                ]
+                .spacing(12)
+            )
+            .padding(18)
+            .width(Length::Fill)
+            .style(sheet_style(dark))
         ]
         .spacing(14),
     };
     let header = container(
-        column![
-            text("FIELDWORK / PROJECTS").size(12),
-            row![
-                text("Project workspace").size(36).width(Length::Fill),
-                button(if state.dark {
-                    "Light theme"
-                } else {
-                    "Dark theme"
-                })
-                .on_press(Message::Theme)
-            ]
+        row![
+            text("Project workspace").size(22).width(Length::Fill),
+            button(if state.dark {
+                "Light theme"
+            } else {
+                "Dark theme"
+            })
+            .style(button::secondary)
+            .on_press(Message::Theme)
         ]
-        .spacing(8),
+        .align_y(iced::Alignment::Center),
     )
-    .padding([24, 32])
+    .padding([18, 28])
     .width(Length::Fill)
-    .style(|_| {
-        container::Style::default()
-            .background(iced::Color::from_rgb8(23, 61, 64))
-            .color(iced::Color::WHITE)
-    });
-    let tabs = container(nav)
-        .padding([10, 32])
+    .style(sheet_style(dark));
+    let tabs = container(nav).padding([12, 28]).width(Length::Fill);
+    let mut body_col = column![].spacing(12);
+    if let Some(err) = &state.error {
+        body_col = body_col.push(text(err).size(13));
+    }
+    body_col = body_col.push(content);
+    let body = container(scrollable(body_col).height(Length::Fill))
+        .padding([16, 28])
         .width(Length::Fill)
-        .style(container::secondary);
-    let body = container(
-        scrollable(column![text(state.error.as_deref().unwrap_or("")), content])
-            .height(Length::Fill),
-    )
-    .padding([32, 32])
-    .width(Length::Fill)
-    .height(Length::Fill);
+        .height(Length::Fill);
     let main = column![header, tabs, body]
         .width(Length::Fill)
         .height(Length::Fill);
     if state.editing.is_some() {
-        let editor = column![
+        let mut editor = column![
             text(if state.editing == Some(None) {
                 "Add project"
             } else {
                 "Edit project"
             })
-            .size(28),
-            text("Project name"),
+            .size(20),
+            text("Project name").size(12).color(muted),
             text_input("Project name", &state.input).on_input(Message::Name),
-            text("Status"),
+            text("Status").size(12).color(muted),
             pick_list(
                 ["Planned", "In progress", "Completed"].map(str::to_string),
                 Some(state.draft_status.clone()),
                 Message::DraftStatus
             ),
-            text("Progress"),
-            slider(0..=100, state.draft_progress, Message::DraftProgress),
-            text(format!("{}%", state.draft_progress)),
-            text(state.error.as_deref().unwrap_or("")),
+            text("Progress").size(12).color(muted),
             row![
-                button("Cancel").on_press(Message::Cancel),
+                slider(0..=100, state.draft_progress, Message::DraftProgress),
+                text(format!("{}%", state.draft_progress))
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(muted)
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(10)
+        .padding(24);
+        if let Some(err) = &state.error {
+            editor = editor.push(text(err).size(13));
+        }
+        editor = editor.push(
+            row![
+                button("Cancel")
+                    .style(button::secondary)
+                    .on_press(Message::Cancel),
                 button("Save project").on_press(Message::Save)
             ]
-            .spacing(10)
-        ]
-        .spacing(12)
-        .padding(24);
-        container(container(editor).width(480).style(container::rounded_box))
+            .spacing(10),
+        );
+        container(container(editor).width(480).style(sheet_style(dark)))
             .center(Length::Fill)
             .into()
     } else {
@@ -324,11 +411,32 @@ fn view(state: &Workspace) -> Element<'_, Message> {
 }
 fn main() -> iced::Result {
     iced::application(load, update, view)
+        .title("Project workspace")
         .theme(|s: &Workspace| {
             if s.dark {
-                iced::Theme::Dark
+                Theme::custom(
+                    "Workbench Dark",
+                    iced::theme::Palette {
+                        background: DARK_BG,
+                        text: DARK_INK,
+                        primary: DARK_TERRACOTTA,
+                        success: Color::from_rgb(0.282, 0.569, 0.420),
+                        warning: Color::from_rgb(0.831, 0.584, 0.145),
+                        danger: Color::from_rgb(0.863, 0.255, 0.255),
+                    },
+                )
             } else {
-                iced::Theme::Light
+                Theme::custom(
+                    "Workbench",
+                    iced::theme::Palette {
+                        background: PAPER,
+                        text: INK,
+                        primary: TERRACOTTA,
+                        success: Color::from_rgb(0.184, 0.435, 0.306),
+                        warning: Color::from_rgb(0.631, 0.384, 0.027),
+                        danger: Color::from_rgb(0.725, 0.110, 0.110),
+                    },
+                )
             }
         })
         .run()
