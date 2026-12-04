@@ -411,13 +411,49 @@ impl UiSnapshot {
         stripped
     }
 
-    /// Returns a pruned tree keeping only interactive widgets and their ancestor path,
-    /// dropping empty `Group` containers and non-interactive noise.
+    /// Returns a pruned tree keeping only interactive widgets inside the viewport,
+    /// dropping empty `Group` containers, off-screen nodes, duplicate child labels, and
+    /// collapsing redundant single-child `Group` wrapper chains.
     #[must_use]
     pub fn prune_non_interactive(&self) -> Self {
         let mut pruned = self.clone();
-        pruned.root.children = pruned.root.children.iter().filter_map(prune_node).collect();
+        let viewport = self.viewport;
+        pruned.root.children = pruned
+            .root
+            .children
+            .iter()
+            .filter_map(|child| prune_node(child, self.root.label.as_deref(), viewport))
+            .collect();
         pruned
+    }
+
+    /// Formats the interactive Set-of-Mark elements as compact, token-efficient lines
+    /// suitable for LLM prompts: `[1] button "Save note" (524,78,92,34) id=save-btn`.
+    #[must_use]
+    pub fn to_compact_text(&self) -> String {
+        use std::fmt::Write as _;
+        let som = self.to_som_index();
+        let mut out = String::new();
+        for mark in &som.marks {
+            let kind = serde_json::to_value(mark.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "other".to_owned());
+            let label = mark
+                .label
+                .as_deref()
+                .map(|l| format!(" \"{l}\""))
+                .unwrap_or_default();
+            let [x, y, w, h] = mark
+                .bounds
+                .to_pixel_box_in_space(self.coordinate_space, self.effective_scale());
+            let _ = writeln!(
+                out,
+                "[{}] {kind}{label} ({x},{y},{w},{h}) id={}",
+                mark.mark_id, mark.node_id
+            );
+        }
+        out
     }
 
     /// Collects all visible interactive widgets in depth-first order with deterministic
@@ -467,8 +503,48 @@ fn collect_vision_nodes(node: &WidgetNode, is_root: bool, out: &mut Vec<WidgetNo
     }
 }
 
-fn prune_node(node: &WidgetNode) -> Option<WidgetNode> {
-    let children: Vec<WidgetNode> = node.children.iter().filter_map(prune_node).collect();
+fn intersects_viewport(bounds: Rect, viewport: [u32; 2]) -> bool {
+    if viewport[0] == 0 || viewport[1] == 0 {
+        return true;
+    }
+    let vw = f64::from(viewport[0]);
+    let vh = f64::from(viewport[1]);
+    bounds.x + bounds.width > 0.0
+        && bounds.y + bounds.height > 0.0
+        && bounds.x < vw
+        && bounds.y < vh
+}
+
+fn prune_node(
+    node: &WidgetNode,
+    parent_label: Option<&str>,
+    viewport: [u32; 2],
+) -> Option<WidgetNode> {
+    if !node.is_interactive()
+        && node.kind == WidgetKind::Text
+        && parent_label.is_some()
+        && node.label.as_deref() == parent_label
+        && node.children.is_empty()
+    {
+        return None;
+    }
+    let children: Vec<WidgetNode> = node
+        .children
+        .iter()
+        .filter_map(|child| prune_node(child, node.label.as_deref(), viewport))
+        .collect();
+    if node.is_interactive() && !intersects_viewport(node.bounds, viewport) && children.is_empty() {
+        return None;
+    }
+    // Collapse redundant single-child non-interactive Group wrappers.
+    if !node.is_interactive()
+        && node.kind == WidgetKind::Group
+        && node.label.is_none()
+        && node.value.is_none()
+        && children.len() == 1
+    {
+        return children.into_iter().next();
+    }
     if node.is_interactive() || !children.is_empty() {
         let mut kept = node.clone();
         kept.children = children;

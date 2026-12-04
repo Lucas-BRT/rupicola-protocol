@@ -679,3 +679,134 @@ fn vision_and_hybrid_sources_iou_and_merge() {
     assert_eq!(added.confidence, Some(0.92));
     assert!(added.is_interactive());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn prune_flattens_wrappers_clips_offscreen_dedups_labels_and_exports_compact_text() {
+    let visible = WidgetState {
+        visible: true,
+        enabled: true,
+        ..WidgetState::default()
+    };
+    let snap = UiSnapshot {
+        protocol_version: PROTOCOL_VERSION,
+        app_id: "compact-demo".into(),
+        toolkit: ToolkitKind::Gtk4,
+        title: Some("Bench notes".into()),
+        viewport: [640, 480],
+        scale_factor: 1.0,
+        effective_scale_factor: Some(1.0),
+        coordinate_space: CoordinateSpace::Viewport,
+        timestamp_ms: 1,
+        source: SnapshotSource::Atspi,
+        root: WidgetNode {
+            id: "root".into(),
+            role: "frame".into(),
+            kind: WidgetKind::Window,
+            label: Some("Bench notes".into()),
+            value: None,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 640.0,
+                height: 480.0,
+            },
+            state: visible,
+            style_hint: None,
+            style: None,
+            confidence: None,
+            interactable: None,
+            children: vec![
+                // Single-child Group wrapper chain around a button with a duplicate child label.
+                WidgetNode {
+                    id: "outer-panel".into(),
+                    role: "panel".into(),
+                    kind: WidgetKind::Group,
+                    label: None,
+                    value: None,
+                    bounds: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 640.0,
+                        height: 100.0,
+                    },
+                    state: visible,
+                    style_hint: None,
+                    style: None,
+                    confidence: None,
+                    interactable: None,
+                    children: vec![WidgetNode {
+                        id: "save-btn".into(),
+                        role: "push button".into(),
+                        kind: WidgetKind::Button,
+                        label: Some("Save note".into()),
+                        value: None,
+                        bounds: Rect {
+                            x: 524.0,
+                            y: 78.0,
+                            width: 92.0,
+                            height: 34.0,
+                        },
+                        state: visible,
+                        style_hint: None,
+                        style: None,
+                        confidence: None,
+                        interactable: None,
+                        children: vec![WidgetNode {
+                            id: "dup-label".into(),
+                            role: "label".into(),
+                            kind: WidgetKind::Text,
+                            label: Some("Save note".into()),
+                            value: None,
+                            bounds: Rect {
+                                x: 530.0,
+                                y: 84.0,
+                                width: 80.0,
+                                height: 20.0,
+                            },
+                            state: visible,
+                            style_hint: None,
+                            style: None,
+                            confidence: None,
+                            interactable: None,
+                            children: vec![],
+                        }],
+                    }],
+                },
+                // Off-screen button outside 640x480 viewport.
+                WidgetNode {
+                    id: "offscreen-btn".into(),
+                    role: "push button".into(),
+                    kind: WidgetKind::Button,
+                    label: Some("Hidden below".into()),
+                    value: None,
+                    bounds: Rect {
+                        x: 20.0,
+                        y: 900.0,
+                        width: 100.0,
+                        height: 32.0,
+                    },
+                    state: visible,
+                    style_hint: None,
+                    style: None,
+                    confidence: None,
+                    interactable: None,
+                    children: vec![],
+                },
+            ],
+        },
+    };
+
+    let pruned = snap.prune_non_interactive();
+    assert!(pruned.find_by_id("outer-panel").is_none());
+    assert!(pruned.find_by_id("dup-label").is_none());
+    assert!(pruned.find_by_id("offscreen-btn").is_none());
+    assert_eq!(pruned.root.children.len(), 1);
+    assert_eq!(pruned.root.children[0].id, "save-btn");
+
+    let compact = pruned.to_compact_text();
+    assert_eq!(
+        compact.trim(),
+        r#"[1] button "Save note" (524,78,92,34) id=save-btn"#
+    );
+}
