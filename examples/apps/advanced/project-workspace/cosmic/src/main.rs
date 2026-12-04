@@ -3,7 +3,7 @@ use cosmic::prelude::*;
 use cosmic::{Core, executor, widget};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Overview,
     Projects,
@@ -178,31 +178,38 @@ impl cosmic::Application for App {
         cosmic::Task::none()
     }
     fn view(&self) -> Element<'_, Message> {
+        let tab = |label: &'static str, page: Page| {
+            if self.page == page {
+                widget::button::suggested(label).on_press(Message::Page(page))
+            } else {
+                widget::button::standard(label).on_press(Message::Page(page))
+            }
+        };
         let nav = cosmic::iced::widget::row![
-            widget::button::standard("Overview").on_press(Message::Page(Page::Overview)),
-            widget::button::standard("Projects").on_press(Message::Page(Page::Projects)),
-            widget::button::standard("Settings").on_press(Message::Page(Page::Settings))
+            tab("Overview", Page::Overview),
+            tab("Projects", Page::Projects),
+            tab("Settings", Page::Settings)
         ]
-        .spacing(10);
-        let mut content = widget::column::with_capacity(10)
-            .spacing(12)
-            .push(widget::text::body(self.error.as_deref().unwrap_or("")));
+        .spacing(8);
+        let mut content = widget::column::with_capacity(10).spacing(16);
+        if let Some(err) = &self.error {
+            content = content.push(widget::text::body(err));
+        }
         match self.page {
             Page::Overview => {
                 let metric = |label: &'static str, value: usize| {
                     widget::container(
                         cosmic::iced::widget::column![
-                            widget::text::body(label),
+                            widget::text::caption(label),
                             widget::text::title1(value.to_string())
                         ]
-                        .spacing(8),
+                        .spacing(6),
                     )
-                    .padding(20)
+                    .padding(18)
                     .width(Length::Fill)
                     .class(cosmic::theme::Container::Card)
                 };
                 content = content
-                    .push(widget::text::caption("AT A GLANCE"))
                     .push(widget::text::title2("Overview"))
                     .push(
                         cosmic::iced::widget::row![
@@ -222,23 +229,38 @@ impl cosmic::Application for App {
                                     .count()
                             )
                         ]
-                        .spacing(2),
+                        .spacing(12),
                     )
                     .push(widget::text::title3("Recent projects"));
                 for p in self.projects.iter().rev().take(5) {
-                    content =
-                        content.push(widget::text::body(format!("{} — {}", p.name, p.status)));
+                    content = content.push(
+                        widget::container(
+                            cosmic::iced::widget::row![
+                                widget::text::body(&p.name).width(Length::Fill),
+                                widget::text::caption(&p.status),
+                            ]
+                            .spacing(12),
+                        )
+                        .padding([12, 16])
+                        .width(Length::Fill)
+                        .class(cosmic::theme::Container::Card),
+                    );
                 }
             }
             Page::Projects => {
                 content = content
-                    .push(widget::text::caption("WORK QUEUE"))
-                    .push(widget::text::title2("Projects"))
-                    .push(widget::button::suggested("Add project").on_press(Message::Edit(None)))
+                    .push(
+                        cosmic::iced::widget::row![
+                            widget::text::title2("Projects").width(Length::Fill),
+                            widget::button::suggested("Add project").on_press(Message::Edit(None)),
+                        ]
+                        .spacing(12),
+                    )
                     .push(
                         cosmic::iced::widget::row![
                             widget::text_input::search_input("Search projects", &self.search)
-                                .on_input(Message::Search),
+                                .on_input(Message::Search)
+                                .width(Length::Fill),
                             cosmic::iced::widget::pick_list(
                                 ["All statuses", "Planned", "In progress", "Completed"]
                                     .map(str::to_string),
@@ -253,68 +275,75 @@ impl cosmic::Application for App {
                         && (self.filter == "All statuses" || p.status == self.filter)
                 }) {
                     content = content.push(
-                        cosmic::iced::widget::column![
-                            cosmic::iced::widget::row![
-                                widget::text::body(&p.name).width(Length::Fill),
-                                widget::button::standard(&p.status)
-                                    .on_press(Message::CycleStatus(i)),
-                                widget::button::standard("Edit").on_press(Message::Edit(Some(i))),
-                                widget::button::standard("Delete").on_press(Message::Remove(i))
+                        widget::container(
+                            cosmic::iced::widget::column![
+                                cosmic::iced::widget::row![
+                                    widget::text::body(&p.name).width(Length::Fill),
+                                    widget::button::standard(&p.status)
+                                        .on_press(Message::CycleStatus(i)),
+                                    widget::button::standard("Edit")
+                                        .on_press(Message::Edit(Some(i))),
+                                    widget::button::destructive("Delete")
+                                        .on_press(Message::Remove(i))
+                                ]
+                                .spacing(8),
+                                cosmic::iced::widget::row![
+                                    widget::slider(0.0..=1.0, p.progress, move |v| {
+                                        Message::Progress(i, v)
+                                    })
+                                    .step(0.05_f32),
+                                    widget::text::caption(format!("{:.0}%", p.progress * 100.0))
+                                ]
+                                .spacing(10),
+                                widget::progress_bar::linear::Linear::new().progress(p.progress)
                             ]
-                            .spacing(10),
-                            cosmic::iced::widget::row![
-                                widget::slider(0.0..=1.0, p.progress, move |v| Message::Progress(
-                                    i, v
-                                ))
-                                .step(0.05_f32),
-                                widget::text::body(format!("{:.0}%", p.progress * 100.0))
-                            ]
-                            .spacing(10),
-                            widget::progress_bar::linear::Linear::new().progress(p.progress)
-                        ]
-                        .spacing(if self.compact { 3 } else { 8 }),
+                            .spacing(if self.compact { 6 } else { 10 }),
+                        )
+                        .padding(if self.compact { [10, 14] } else { [14, 16] })
+                        .width(Length::Fill)
+                        .class(cosmic::theme::Container::Card),
                     );
                 }
             }
             Page::Settings => {
-                content = content
-                    .push(widget::text::caption("PREFERENCES"))
-                    .push(widget::text::title2("Settings"))
-                    .push(
-                        widget::button::standard(if self.compact {
-                            "Use spacious list"
-                        } else {
-                            "Use compact list"
-                        })
-                        .on_press(Message::ToggleCompact),
+                content = content.push(widget::text::title2("Settings")).push(
+                    widget::container(
+                        cosmic::iced::widget::column![
+                            widget::button::standard(if self.compact {
+                                "Use spacious list"
+                            } else {
+                                "Use compact list"
+                            })
+                            .on_press(Message::ToggleCompact),
+                            widget::text::caption("Projects and settings are stored locally."),
+                        ]
+                        .spacing(12),
                     )
-                    .push(widget::text::body(
-                        "Projects and settings are stored locally.",
-                    ));
+                    .padding(18)
+                    .width(Length::Fill)
+                    .class(cosmic::theme::Container::Card),
+                );
             }
         }
         let header = widget::container(
-            cosmic::iced::widget::column![
-                widget::text::caption("FIELDWORK / PROJECTS"),
-                cosmic::iced::widget::row![
-                    widget::text::title1("Project workspace").width(Length::Fill),
-                    widget::button::standard(if self.dark {
-                        "Light theme"
-                    } else {
-                        "Dark theme"
-                    })
-                    .on_press(Message::Theme)
-                ]
+            cosmic::iced::widget::row![
+                widget::text::title1("Project workspace").width(Length::Fill),
+                widget::button::standard(if self.dark {
+                    "Light theme"
+                } else {
+                    "Dark theme"
+                })
+                .on_press(Message::Theme)
             ]
-            .spacing(8),
+            .spacing(12),
         )
-        .padding([24, 32])
+        .padding([20, 28])
         .width(Length::Fill)
         .class(cosmic::theme::Container::Card);
-        let tabs = widget::container(nav).padding([10, 32]).width(Length::Fill);
+        let tabs = widget::container(nav).padding([12, 28]).width(Length::Fill);
         let body =
             widget::container(cosmic::iced::widget::scrollable(content).height(Length::Fill))
-                .padding([32, 32])
+                .padding([20, 28])
                 .width(Length::Fill)
                 .height(Length::Fill);
         let main = cosmic::iced::widget::column![header, tabs, body]
