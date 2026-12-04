@@ -52,6 +52,8 @@ pub fn hello_world_tree(
             },
             style_hint: None,
             style: None,
+            confidence: None,
+            interactable: None,
             children: vec![
                 WidgetNode {
                     id: "hello-heading".into(),
@@ -72,6 +74,8 @@ pub fn hello_world_tree(
                     },
                     style_hint: style_hint.map(str::to_owned),
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![],
                 },
                 WidgetNode {
@@ -93,6 +97,8 @@ pub fn hello_world_tree(
                     },
                     style_hint: Some("primary".into()),
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![],
                 },
             ],

@@ -177,6 +177,8 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
             },
             style_hint: None,
             style: None,
+            confidence: None,
+            interactable: None,
             children: vec![
                 WidgetNode {
                     id: "panel".into(),
@@ -197,6 +199,8 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
                     },
                     style_hint: None,
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![WidgetNode {
                         id: "deep-input".into(),
                         role: "textbox".into(),
@@ -217,6 +221,8 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
                         },
                         style_hint: None,
                         style: None,
+                        confidence: None,
+                        interactable: None,
                         children: vec![],
                     }],
                 },
@@ -239,6 +245,8 @@ fn snapshot_flattens_visible_boxes_only_and_finds_nested_ids() {
                     },
                     style_hint: None,
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![],
                 },
             ],
@@ -389,6 +397,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
             state: visible,
             style_hint: None,
             style: None,
+            confidence: None,
+            interactable: None,
             children: vec![
                 WidgetNode {
                     id: "empty-wrapper".into(),
@@ -400,6 +410,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                     state: visible,
                     style_hint: None,
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![WidgetNode {
                         id: "decorative-text".into(),
                         role: "p".into(),
@@ -410,6 +422,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                         state: visible,
                         style_hint: None,
                         style: None,
+                        confidence: None,
+                        interactable: None,
                         children: vec![],
                     }],
                 },
@@ -427,6 +441,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                     },
                     style_hint: None,
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![],
                 },
                 WidgetNode {
@@ -439,6 +455,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                     state: visible,
                     style_hint: None,
                     style: None,
+                    confidence: None,
+                    interactable: None,
                     children: vec![
                         WidgetNode {
                             id: "note-input".into(),
@@ -450,6 +468,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                             state: visible,
                             style_hint: None,
                             style: None,
+                            confidence: None,
+                            interactable: None,
                             children: vec![],
                         },
                         WidgetNode {
@@ -467,6 +487,8 @@ fn widget_kind_interactivity_and_tree_pruning() {
                             state: visible,
                             style_hint: None,
                             style: None,
+                            confidence: None,
+                            interactable: None,
                             children: vec![],
                         },
                     ],
@@ -496,4 +518,143 @@ fn widget_kind_interactivity_and_tree_pruning() {
     let json = serde_json::to_string(&som).unwrap();
     let parsed: SomIndex = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed, som);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn vision_and_hybrid_sources_iou_and_merge() {
+    assert_eq!(
+        serde_json::to_string(&SnapshotSource::Vision).unwrap(),
+        "\"vision\""
+    );
+    assert_eq!(
+        serde_json::to_string(&SnapshotSource::Hybrid).unwrap(),
+        "\"hybrid\""
+    );
+
+    let a = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    let b = Rect {
+        x: 50.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    let far = Rect {
+        x: 300.0,
+        y: 300.0,
+        width: 40.0,
+        height: 40.0,
+    };
+    assert!((a.iou(&a) - 1.0).abs() < 1e-9);
+    assert!((a.iou(&far) - 0.0).abs() < 1e-9);
+    assert!((a.iou(&b) - (1.0 / 3.0)).abs() < 1e-9);
+
+    let visible = WidgetState {
+        visible: true,
+        enabled: true,
+        ..WidgetState::default()
+    };
+    let mut icon = WidgetNode {
+        id: "vision-icon".into(),
+        role: "icon".into(),
+        kind: WidgetKind::Image,
+        label: Some("Settings".into()),
+        value: None,
+        bounds: far,
+        state: visible,
+        style_hint: None,
+        style: None,
+        confidence: Some(0.92),
+        interactable: Some(true),
+        children: vec![],
+    };
+    assert!(icon.is_interactive());
+    icon.interactable = Some(false);
+    assert!(!icon.is_interactive());
+    icon.interactable = Some(true);
+
+    let native = UiSnapshot {
+        protocol_version: PROTOCOL_VERSION,
+        app_id: "hybrid-demo".into(),
+        toolkit: ToolkitKind::WebDom,
+        title: None,
+        viewport: [800, 600],
+        scale_factor: 1.0,
+        effective_scale_factor: Some(1.0),
+        coordinate_space: CoordinateSpace::Viewport,
+        timestamp_ms: 1,
+        source: SnapshotSource::Dom,
+        root: WidgetNode {
+            id: "root".into(),
+            role: "main".into(),
+            kind: WidgetKind::Group,
+            label: None,
+            value: None,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            state: visible,
+            style_hint: None,
+            style: None,
+            confidence: None,
+            interactable: None,
+            children: vec![WidgetNode {
+                id: "dom-btn".into(),
+                role: "button".into(),
+                kind: WidgetKind::Button,
+                label: Some("Save".into()),
+                value: None,
+                bounds: a,
+                state: visible,
+                style_hint: None,
+                style: None,
+                confidence: None,
+                interactable: None,
+                children: vec![],
+            }],
+        },
+    };
+
+    let vision = UiSnapshot {
+        source: SnapshotSource::Vision,
+        root: WidgetNode {
+            children: vec![
+                // Overlaps dom-btn with IoU 1.0 -> deduplicated.
+                WidgetNode {
+                    id: "vision-dup".into(),
+                    role: "button".into(),
+                    kind: WidgetKind::Button,
+                    label: Some("Save".into()),
+                    value: None,
+                    bounds: a,
+                    state: visible,
+                    style_hint: None,
+                    style: None,
+                    confidence: Some(0.88),
+                    interactable: Some(true),
+                    children: vec![],
+                },
+                // Non-overlapping icon -> appended into hybrid tree.
+                icon,
+            ],
+            ..native.root.clone()
+        },
+        ..native.clone()
+    };
+
+    let merged = native.merge_vision(&vision, 0.5);
+    assert_eq!(merged.source, SnapshotSource::Hybrid);
+    assert!(merged.find_by_id("dom-btn").is_some());
+    assert!(merged.find_by_id("vision-dup").is_none());
+    let added = merged.find_by_id("vision-icon").unwrap();
+    assert_eq!(added.confidence, Some(0.92));
+    assert!(added.is_interactive());
 }

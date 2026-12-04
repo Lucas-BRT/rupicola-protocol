@@ -59,6 +59,8 @@ mod flavour {
                 },
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: Vec::new(),
             },
         }
@@ -546,6 +548,8 @@ mod flavour {
                 state: visible,
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: vec![],
             },
             WidgetNode {
@@ -558,6 +562,8 @@ mod flavour {
                 state: visible,
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: vec![],
             },
         ];

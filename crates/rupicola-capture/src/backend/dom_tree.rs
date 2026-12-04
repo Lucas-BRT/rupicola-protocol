@@ -59,6 +59,8 @@ mod tests {
                 state: WidgetState::default(),
                 style_hint: None,
                 style: None,
+                confidence: None,
+                interactable: None,
                 children: Vec::new(),
             },
         };

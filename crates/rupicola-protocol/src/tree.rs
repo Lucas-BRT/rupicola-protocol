@@ -27,6 +27,10 @@ pub enum SnapshotSource {
     Atspi,
     /// Android's UI Automator.
     Uiautomator,
+    /// A vision or OCR detector operating on the captured frame.
+    Vision,
+    /// Native accessibility/DOM tree fused with vision detections.
+    Hybrid,
     /// An adapter inside the application, speaking this protocol.
     #[default]
     Adapter,
@@ -207,6 +211,12 @@ pub struct WidgetNode {
     pub style_hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<ComputedStyle>,
+    /// Detector confidence score in `[0.0, 1.0]` for vision-derived nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+    /// Explicit interactability override (for example a clickable icon detected by vision).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactable: Option<bool>,
     #[serde(default)]
     pub children: Vec<WidgetNode>,
 }
@@ -215,7 +225,11 @@ impl WidgetNode {
     /// Returns `true` when this node is visible, has valid bounds, and is an interactive control.
     #[must_use]
     pub fn is_interactive(&self) -> bool {
-        self.state.visible && self.bounds.is_valid() && self.kind.is_interactive()
+        self.state.visible
+            && self.bounds.is_valid()
+            && self
+                .interactable
+                .unwrap_or_else(|| self.kind.is_interactive())
     }
 }
 
@@ -354,6 +368,43 @@ impl UiSnapshot {
         collect_som_marks(&self.root, &mut marks);
         SomIndex { marks }
     }
+
+    /// Fuses non-overlapping vision detections from `vision` into `self`, setting
+    /// [`SnapshotSource::Hybrid`].
+    ///
+    /// Any vision leaf whose bounding box overlaps an existing visible node in `self` with
+    /// `IoU >= iou_threshold` is skipped to avoid duplicates.
+    #[must_use]
+    pub fn merge_vision(&self, vision: &Self, iou_threshold: f64) -> Self {
+        let threshold = if iou_threshold.is_finite() {
+            iou_threshold.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let existing_boxes = self.flatten_boxes();
+        let mut merged = self.clone();
+        merged.source = SnapshotSource::Hybrid;
+        let mut candidates = Vec::new();
+        collect_vision_nodes(&vision.root, true, &mut candidates);
+        for candidate in candidates {
+            let overlaps = existing_boxes
+                .iter()
+                .any(|existing| existing.bounds.iou(&candidate.bounds) >= threshold);
+            if !overlaps {
+                merged.root.children.push(candidate);
+            }
+        }
+        merged
+    }
+}
+
+fn collect_vision_nodes(node: &WidgetNode, is_root: bool, out: &mut Vec<WidgetNode>) {
+    if !is_root && node.state.visible && node.bounds.is_valid() && node.children.is_empty() {
+        out.push(node.clone());
+    }
+    for child in &node.children {
+        collect_vision_nodes(child, false, out);
+    }
 }
 
 fn prune_node(node: &WidgetNode) -> Option<WidgetNode> {
@@ -444,6 +495,8 @@ mod tests {
             },
             style_hint: None,
             style: None,
+            confidence: None,
+            interactable: None,
             children: Vec::new(),
         }
     }
