@@ -786,6 +786,33 @@ pub(crate) mod flavour {
             self.helper(&expr).await.map(|_| ())
         }
 
+        async fn perform_focus(
+            &mut self,
+            target_id: &str,
+            clear: bool,
+        ) -> Result<(), CaptureError> {
+            let arg = serde_json::to_string(target_id)
+                .map_err(|e| CaptureError::environment(e.to_string()))?;
+            self.helper(&format!("cdpFocus({arg}, {clear})"))
+                .await
+                .map(|_| ())
+        }
+
+        async fn perform_press_key(
+            &mut self,
+            key: &str,
+            modifiers: &[String],
+        ) -> Result<(), CaptureError> {
+            let mods = Self::modifier_mask(modifiers);
+            let press = KeyPress::parse(key, mods & SHIFT != 0)
+                .ok_or_else(|| CaptureError::target(format!("`{key}` is not a key")))?;
+            self.request(true, "Input.dispatchKeyEvent", press.down(mods))
+                .await?;
+            self.request(true, "Input.dispatchKeyEvent", press.up(mods))
+                .await?;
+            Ok(())
+        }
+
         fn modifier_mask(modifiers: &[String]) -> u32 {
             let mut mask = 0_u32;
             for m in modifiers {
@@ -1052,25 +1079,15 @@ pub(crate) mod flavour {
                     .await?;
                 }
                 UiAction::Focus { target_id } => {
-                    let arg = serde_json::to_string(target_id)
-                        .map_err(|e| CaptureError::environment(e.to_string()))?;
-                    self.helper(&format!("cdpFocus({arg}, false)")).await?;
+                    self.perform_focus(target_id, false).await?;
                 }
                 UiAction::TypeText { target_id, text } => {
-                    let arg = serde_json::to_string(target_id)
-                        .map_err(|e| CaptureError::environment(e.to_string()))?;
-                    self.helper(&format!("cdpFocus({arg}, true)")).await?;
+                    self.perform_focus(target_id, true).await?;
                     self.request(true, "Input.insertText", json!({ "text": text }))
                         .await?;
                 }
                 UiAction::PressKey { key, modifiers } => {
-                    let mods = Self::modifier_mask(modifiers);
-                    let press = KeyPress::parse(key, mods & SHIFT != 0)
-                        .ok_or_else(|| CaptureError::target(format!("`{key}` is not a key")))?;
-                    self.request(true, "Input.dispatchKeyEvent", press.down(mods))
-                        .await?;
-                    self.request(true, "Input.dispatchKeyEvent", press.up(mods))
-                        .await?;
+                    self.perform_press_key(key, modifiers).await?;
                 }
                 UiAction::Scroll { target_id, dx, dy } => {
                     self.perform_scroll(target_id.as_deref(), *dx, *dy).await?;
