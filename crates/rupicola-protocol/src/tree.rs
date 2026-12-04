@@ -118,38 +118,43 @@ impl WidgetKind {
     /// library's subclass such as `com.google.android.material.button.MaterialButton`).
     #[must_use]
     pub fn from_android_class(class: &str) -> Self {
+        /// Ordered Android class substring rules (most specific first: e.g. `RadioButton`
+        /// and `CheckBox` match before `Button`).
+        const ANDROID_CLASS_RULES: &[(&str, WidgetKind)] = &[
+            ("RadioButton", WidgetKind::Radio),
+            ("CheckBox", WidgetKind::Checkbox),
+            ("CheckedTextView", WidgetKind::Checkbox),
+            ("Switch", WidgetKind::Switch),
+            ("ToggleButton", WidgetKind::Switch),
+            ("Button", WidgetKind::Button),
+            ("EditText", WidgetKind::TextBox),
+            ("TextInput", WidgetKind::TextBox),
+            ("AutoComplete", WidgetKind::TextBox),
+            ("SeekBar", WidgetKind::Slider),
+            ("Slider", WidgetKind::Slider),
+            ("Spinner", WidgetKind::ComboBox),
+            ("ImageView", WidgetKind::Image),
+            ("Image", WidgetKind::Image),
+            ("TextView", WidgetKind::Text),
+            ("TabLayout", WidgetKind::Tab),
+            ("TabWidget", WidgetKind::Tab),
+            ("RecyclerView", WidgetKind::List),
+            ("ListView", WidgetKind::List),
+            ("GridView", WidgetKind::List),
+            ("Dialog", WidgetKind::Dialog),
+            ("Layout", WidgetKind::Group),
+            ("ViewGroup", WidgetKind::Group),
+            ("ScrollView", WidgetKind::Group),
+        ];
+
         let name = class.rsplit('.').next().unwrap_or(class);
-        // Most specific first: a RadioButton and a CheckBox are also buttons of a kind.
-        let has = |part: &str| name.contains(part);
-        if has("RadioButton") {
-            Self::Radio
-        } else if has("CheckBox") || has("CheckedTextView") {
-            Self::Checkbox
-        } else if has("Switch") || has("ToggleButton") {
-            Self::Switch
-        } else if has("Button") {
-            Self::Button
-        } else if has("EditText") || has("TextInput") || has("AutoComplete") {
-            Self::TextBox
-        } else if has("SeekBar") || has("Slider") {
-            Self::Slider
-        } else if has("Spinner") {
-            Self::ComboBox
-        } else if has("ImageView") || has("Image") {
-            Self::Image
-        } else if has("TextView") {
-            Self::Text
-        } else if has("TabLayout") || has("TabWidget") {
-            Self::Tab
-        } else if has("RecyclerView") || has("ListView") || has("GridView") {
-            Self::List
-        } else if has("Dialog") {
-            Self::Dialog
-        } else if has("Layout") || has("ViewGroup") || name == "View" || has("ScrollView") {
-            Self::Group
-        } else {
-            Self::Other
+        if name == "View" {
+            return Self::Group;
         }
+        ANDROID_CLASS_RULES
+            .iter()
+            .find_map(|(part, kind)| name.contains(part).then_some(*kind))
+            .unwrap_or(Self::Other)
     }
 }
 
@@ -605,17 +610,38 @@ mod tests {
             ),
             ("android.widget.RadioButton", WidgetKind::Radio),
             ("android.widget.CheckBox", WidgetKind::Checkbox),
+            ("android.widget.CheckedTextView", WidgetKind::Checkbox),
             ("androidx.appcompat.widget.SwitchCompat", WidgetKind::Switch),
+            ("android.widget.ToggleButton", WidgetKind::Switch),
             ("android.widget.EditText", WidgetKind::TextBox),
+            (
+                "com.google.android.material.textfield.TextInputLayout",
+                WidgetKind::TextBox,
+            ),
+            ("android.widget.AutoCompleteTextView", WidgetKind::TextBox),
             ("android.widget.SeekBar", WidgetKind::Slider),
+            (
+                "com.google.android.material.slider.Slider",
+                WidgetKind::Slider,
+            ),
             ("android.widget.Spinner", WidgetKind::ComboBox),
             ("android.widget.ImageView", WidgetKind::Image),
             ("android.widget.TextView", WidgetKind::Text),
             (
+                "com.google.android.material.tabs.TabLayout",
+                WidgetKind::Tab,
+            ),
+            ("android.widget.TabWidget", WidgetKind::Tab),
+            (
                 "androidx.recyclerview.widget.RecyclerView",
                 WidgetKind::List,
             ),
+            ("android.widget.ListView", WidgetKind::List),
+            ("android.widget.GridView", WidgetKind::List),
+            ("android.app.AlertDialog", WidgetKind::Dialog),
             ("android.widget.FrameLayout", WidgetKind::Group),
+            ("android.view.ViewGroup", WidgetKind::Group),
+            ("android.widget.ScrollView", WidgetKind::Group),
             ("android.view.View", WidgetKind::Group),
             ("android.webkit.WebView", WidgetKind::Other),
         ] {
