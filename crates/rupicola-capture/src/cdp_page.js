@@ -1,10 +1,12 @@
 // Helpers the CDP backend evaluates in the page: find an element by the same kinds of
 // target a plan may name for the Playwright backend, and ask about it.
 
-const CDP_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
-
 function cdpIsRendered(el) {
-  if (!el || CDP_SKIP_TAGS.has(el.tagName)) return false;
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+    return false;
+  }
   const style = getComputedStyle(el);
   if (style.display === 'none' || style.visibility === 'hidden') return false;
   const box = el.getBoundingClientRect();
