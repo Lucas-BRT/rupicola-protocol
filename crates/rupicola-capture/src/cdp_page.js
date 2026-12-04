@@ -1,6 +1,22 @@
 // Helpers the CDP backend evaluates in the page: find an element by the same kinds of
 // target a plan may name for the Playwright backend, and ask about it.
 
+const CDP_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+function cdpIsRendered(el) {
+  if (!el || CDP_SKIP_TAGS.has(el.tagName)) return false;
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  const box = el.getBoundingClientRect();
+  return box.width > 0 && box.height > 0;
+}
+
+function cdpDepth(el) {
+  let depth = 0;
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) depth += 1;
+  return depth;
+}
+
 /** The element a target names: `css=`, `xpath=`, `text=` or `id=`, a selector that starts
  *  with `.`, `#`, `[` or `//`, or the id of an element. */
 function cdpResolve(target) {
@@ -12,12 +28,22 @@ function cdpResolve(target) {
   }
   if (/^text=/.test(target)) {
     const wanted = target.slice(5).trim().toLowerCase();
-    // The deepest element that holds the text, so a container is not picked over its label.
-    let found = null;
+    if (!wanted) return null;
+    // Pick the deepest rendered element that holds the text, so a container or hidden node
+    // is not picked over its visible label.
+    let best = null;
+    let bestDepth = -1;
     for (const el of document.querySelectorAll('body *')) {
-      if ((el.textContent || '').toLowerCase().includes(wanted)) found = el;
+      if (!cdpIsRendered(el)) continue;
+      const text = (el.innerText ?? el.textContent ?? '').toLowerCase();
+      if (!text.includes(wanted)) continue;
+      const depth = cdpDepth(el);
+      if (depth > bestDepth) {
+        best = el;
+        bestDepth = depth;
+      }
     }
-    return found;
+    return best;
   }
   if (/^id=/.test(target)) return document.getElementById(target.slice(3));
   if (/^role=/.test(target)) throw new Error('role selectors are not supported by this backend');
@@ -27,17 +53,12 @@ function cdpResolve(target) {
 
 /** Whether the element a target names is on screen. */
 function cdpVisible(target) {
-  const el = cdpResolve(target);
-  if (!el) return false;
-  const box = el.getBoundingClientRect();
-  const style = getComputedStyle(el);
-  return box.width > 0 && box.height > 0
-    && style.visibility !== 'hidden' && style.display !== 'none';
+  return cdpIsRendered(cdpResolve(target));
 }
 
-/** Whether some text is on screen. */
+/** Whether some text is on screen (case-insensitive, matching Playwright's getByText). */
 function cdpHasText(text) {
-  return (document.body.innerText || '').includes(text);
+  return (document.body.innerText || '').toLowerCase().includes(String(text).toLowerCase());
 }
 
 /** Whether the page has finished loading. */
