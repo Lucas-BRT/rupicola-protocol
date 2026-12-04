@@ -25,6 +25,7 @@ pub(crate) mod runner;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod traits;
+pub(crate) mod vision;
 pub(crate) mod web;
 #[cfg(unix)]
 pub(crate) mod xvfb;

@@ -667,4 +667,23 @@ mod flavour {
         let fallback_snap = fallback_bundle.checkpoints[0].snapshot.as_ref().unwrap();
         assert!(fallback_snap.find_by_id("canvas-icon").is_some());
     }
+
+    #[cfg(unix)]
+    #[sync_test]
+    #[async_test]
+    async fn command_vision_detector_runs_subprocess_and_normalizes_detections() {
+        let detector = crate::backend::CommandVisionDetector::new("sh").with_args([
+            "-c",
+            r#"printf '[{"id":"ocr-play","role":"button","label":"Play","bounds":{"x":20,"y":40,"width":80,"height":32},"confidence":0.97,"interactable":true}]'"#,
+        ]);
+        let snap = detector
+            .detect(Path::new("frame.png"), [640, 480], 2.0)
+            .await
+            .unwrap();
+        assert_eq!(snap.source, SnapshotSource::Vision);
+        let btn = snap.find_by_id("ocr-play").unwrap();
+        assert_eq!(btn.kind, WidgetKind::Button);
+        assert_eq!(btn.confidence, Some(0.97));
+        assert!(btn.is_interactive());
+    }
 }
