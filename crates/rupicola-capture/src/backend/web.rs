@@ -82,9 +82,38 @@ impl WebBackend {
 }
 
 /// Turns the frames of a recording into a clip.
+const MAX_STDERR_TAIL_BYTES: usize = 512;
+
 pub(crate) struct Encoder;
 
 impl Encoder {
+    /// Escapes a path for `ffmpeg`'s concat demuxer single-quoted `file '...'` syntax.
+    fn escape_concat_path(path: &Path) -> String {
+        Self::absolute(path)
+            .display()
+            .to_string()
+            .replace('\'', "'\\''")
+    }
+
+    /// Formats an `ffmpeg` failure with a bounded tail of its captured `stderr`.
+    pub(crate) fn failure_message(output: &std::process::Output) -> String {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let trimmed = stderr.trim();
+        if trimmed.is_empty() {
+            return format!("ffmpeg exited with {}", output.status);
+        }
+        let tail = if trimmed.len() > MAX_STDERR_TAIL_BYTES {
+            let mut start = trimmed.len() - MAX_STDERR_TAIL_BYTES;
+            while !trimmed.is_char_boundary(start) {
+                start += 1;
+            }
+            format!("...{}", trimmed[start..].trim_start())
+        } else {
+            trimmed.to_owned()
+        };
+        format!("ffmpeg exited with {}: {tail}", output.status)
+    }
+
     /// The `ffmpeg` concat list that holds each frame until the next was taken, and the last
     /// one until `end_ms`, when the clip ended on the frames' clock, if that is later than the
     /// default hold.
@@ -98,7 +127,7 @@ impl Encoder {
             let _ = write!(
                 script,
                 "file '{}'\noption framerate {CONCAT_INPUT_FRAMERATE}\nduration {seconds:.3}\n",
-                Self::absolute(&frame.file).display()
+                Self::escape_concat_path(&frame.file)
             );
         }
         // The concat demuxer ignores the duration of the last entry unless it is repeated.
@@ -106,7 +135,7 @@ impl Encoder {
             let _ = writeln!(
                 script,
                 "file '{}'\noption framerate {CONCAT_INPUT_FRAMERATE}",
-                Self::absolute(&last.file).display()
+                Self::escape_concat_path(&last.file)
             );
         }
         script
@@ -141,7 +170,7 @@ impl Encoder {
             .args(["-movflags", "+faststart"])
             .arg(mp4)
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         command
     }
 }
@@ -280,5 +309,42 @@ mod tests {
             );
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn frame_list_escapes_single_quotes_in_paths() {
+        let list = Encoder::frame_list(
+            &[Frame {
+                file: PathBuf::from("out/user's/.recording-frames/frame000000.jpg"),
+                ms: 0.0,
+            }],
+            None,
+        );
+        assert!(
+            list.contains("user'\\''s/.recording-frames/frame000000.jpg"),
+            "expected escaped single quote in frame list: {list}"
+        );
+    }
+
+    #[test]
+    fn failure_message_includes_bounded_stderr_tail() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt as _;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt as _;
+
+        let long_stderr = format!("{}final ffmpeg diagnostic", "x".repeat(800));
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: Vec::new(),
+            stderr: long_stderr.into_bytes(),
+        };
+        let msg = Encoder::failure_message(&output);
+        assert!(msg.contains("final ffmpeg diagnostic"), "got: {msg}");
+        assert!(
+            msg.len() < 600,
+            "expected bounded stderr tail, got len {}",
+            msg.len()
+        );
     }
 }

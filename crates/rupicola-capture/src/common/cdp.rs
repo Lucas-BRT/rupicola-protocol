@@ -1058,15 +1058,13 @@ pub(crate) mod flavour {
             Runtime::write(list, Encoder::frame_list(frames, Some(end_ms)).as_bytes())
                 .await
                 .map_err(|e| CaptureError::environment(format!("write the frame list: {e}")))?;
-            let status = Runtime::status(Encoder::command(list, mp4))
+            let output = Runtime::output(Encoder::command(list, mp4))
                 .await
                 .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
-            if status.success() {
+            if output.status.success() {
                 Ok(())
             } else {
-                Err(CaptureError::environment(format!(
-                    "ffmpeg exited with {status}"
-                )))
+                Err(CaptureError::environment(Encoder::failure_message(&output)))
             }
         }
     }
