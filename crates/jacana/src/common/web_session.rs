@@ -79,6 +79,13 @@ pub(crate) trait Browser: Send {
 
     fn wait_ms(&mut self, ms: u64) -> Result<(), CaptureError>;
 
+    /// Waits for a page that is on its way to take the place of this one, at most `limit_ms`,
+    /// and says whether there was one. A protocol whose `evaluate` already waits has nothing
+    /// to do.
+    fn await_navigation(&mut self, _limit_ms: u64) -> Result<bool, CaptureError> {
+        Ok(false)
+    }
+
     fn mouse(&mut self, events: &[Mouse]) -> Result<(), CaptureError>;
 
     /// Moves one finger along each path at the same time, from its first point to its second.
@@ -368,9 +375,14 @@ impl<B: Browser + 'static> WebSession<B> {
     }
 
     fn settle(&mut self) -> Result<(), CaptureError> {
-        self.waiting_helper(&format!(
-            "pageSettle({SETTLE_STABLE_FRAMES}, {SETTLE_LIMIT_MS})"
-        ))?;
+        let still = format!("pageSettle({SETTLE_STABLE_FRAMES}, {SETTLE_LIMIT_MS})");
+        self.waiting_helper(&still)?;
+        // What just happened may have asked for another page, which this one is still in the
+        // place of.
+        if self.browser.await_navigation(self.limits.step_ms)? {
+            self.until("pageLoaded()", "the page to load")?;
+            self.waiting_helper(&still)?;
+        }
         if self.settle_ms > 0 {
             self.browser.wait_ms(self.settle_ms)?;
         }

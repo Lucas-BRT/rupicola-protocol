@@ -43,6 +43,8 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("browser.aboutwelcome.enabled", "false"),
     ("browser.shell.checkDefaultBrowser", "false"),
     ("gfx.color_management.force_srgb", "true"),
+    // A key that scrolls has scrolled when the next step looks, as in the Chromium backend.
+    ("general.smoothScroll", "false"),
     (
         "toolkit.legacyUserProfileCustomizations.stylesheets",
         "true",

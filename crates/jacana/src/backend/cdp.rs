@@ -6,13 +6,14 @@ use std::process::{Command, Stdio};
 /// Opens the URL the plan names. Chrome (seen in 159) otherwise asks for a public `http://` page
 /// over HTTPS, and refuses it when the site has none.
 const KEEP_HTTP: &str = "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable";
-/// Leave the proxy as the only way out: Chromium goes around it for the machine's own addresses,
-/// and for `WebRTC`.
-const PROXIED: [&str; 3] = [
-    "--proxy-bypass-list=<-loopback>",
-    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
-    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-];
+/// Sends what is for the machine's own addresses through the proxy too.
+const PROXY_EVERYTHING: &str = "--proxy-bypass-list=<-loopback>";
+/// The file of a profile that sets its preferences.
+pub(crate) const PREFERENCES_FILE: &str = "Default/Preferences";
+/// Keep `WebRTC` from going around the proxy. There is an option for it too, with another name in
+/// each version, and Edge 86 ignores it.
+pub(crate) const PROXIED_PREFERENCES: &str =
+    r#"{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}"#;
 /// The shell that gives the browser its pipes.
 #[cfg(unix)]
 const SHELL: &str = "sh";
@@ -149,7 +150,9 @@ impl CdpBackend {
             command.arg("--no-sandbox");
         }
         if let Some(proxy) = proxy {
-            command.args(PROXIED).arg(format!("--proxy-server={proxy}"));
+            command
+                .arg(PROXY_EVERYTHING)
+                .arg(format!("--proxy-server={proxy}"));
         }
         command
             .arg(format!("--window-size={width},{height}"))

@@ -5,7 +5,9 @@
 //! `--remote-debugging-port=0` and speaks the protocol over a local `WebSocket`.
 
 use crate::backend::CdpBackend;
-use crate::backend::cdp::{BROWSER_CANDIDATES, browser_paths};
+use crate::backend::cdp::{
+    BROWSER_CANDIDATES, PREFERENCES_FILE, PROXIED_PREFERENCES, browser_paths,
+};
 use crate::common::gate::{Gate, explain};
 use crate::common::keys::{self, KeyPress, SHIFT};
 use crate::common::network::check_network_url;
@@ -28,6 +30,14 @@ use std::time::{Duration, Instant};
 const MESSAGE_END: u8 = 0;
 /// Folder, inside the output directory, that holds the browser's profile for a session.
 const PROFILE_DIR: &str = ".chromium-profile";
+/// The error of a navigation that the browser gave up, and how often one is asked for.
+const ABORTED: &str = "net::ERR_ABORTED";
+const NAVIGATE_ATTEMPTS: u32 = 3;
+/// What the browser says of a script whose page is no longer there.
+const PAGE_GONE: [&str; 2] = [
+    "Inspected target navigated or closed",
+    "Execution context was destroyed",
+];
 /// Events a finger's path is made of.
 const TOUCH_STEPS: u32 = 8;
 
@@ -94,6 +104,15 @@ impl CaptureBackend for CdpBackend {
 }
 
 impl CdpBackend {
+    /// Writes what the profile in `profile` sets.
+    fn prepare(profile: &Path) -> std::io::Result<()> {
+        let preferences = profile.join(PREFERENCES_FILE);
+        if let Some(dir) = preferences.parent() {
+            Runtime::create_dir_all(dir)?;
+        }
+        Runtime::write(&preferences, PROXIED_PREFERENCES.as_bytes())
+    }
+
     /// Starts a session whose browser reaches everything through `gate`, if there is one.
     pub(crate) fn open(
         &self,
@@ -105,6 +124,11 @@ impl CdpBackend {
         let proxy = gate.as_ref().map(Gate::address);
         let limits = Limits::of(environment);
         let profile = Profile::create(out, PROFILE_DIR)?;
+        if gate.is_some() {
+            Self::prepare(profile.path()).map_err(|e| {
+                CaptureError::environment(format!("write the browser's profile: {e}"))
+            })?;
+        }
         #[cfg_attr(unix, expect(unused_mut, reason = "only the `WebSocket` needs it"))]
         let mut child =
             Runtime::spawn(self.launch(environment, profile.path(), proxy)).map_err(|e| {
@@ -446,9 +470,20 @@ impl Cdp {
 
 impl Browser for Cdp {
     fn navigate(&mut self, url: &str, timeout_ms: u64) -> Result<(), CaptureError> {
-        let navigated =
-            self.request_within(true, "Page.navigate", json!({ "url": url }), timeout_ms)?;
-        if let Some(why) = navigated.get("errorText").and_then(Value::as_str) {
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let navigated =
+                self.request_within(true, "Page.navigate", json!({ "url": url }), timeout_ms)?;
+            let Some(why) = navigated.get("errorText").and_then(Value::as_str) else {
+                break;
+            };
+            // Chrome on Windows sometimes drops a new page's first request before sending it,
+            // seen with several browsers starting at once.
+            let download = navigated.get("isDownload").and_then(Value::as_bool);
+            if why == ABORTED && download != Some(true) && attempts < NAVIGATE_ATTEMPTS {
+                continue;
+            }
             let error = CaptureError::target(format!("{url} did not load: {why}"));
             return Err(explain(self.gate.as_ref(), error));
         }
@@ -457,16 +492,22 @@ impl Browser for Cdp {
     }
 
     fn evaluate(&mut self, expression: &str, timeout_ms: u64) -> Result<Value, CaptureError> {
-        let result = self.request_within(
-            true,
-            "Runtime.evaluate",
-            json!({
-                "expression": expression,
-                "returnByValue": true,
-                "awaitPromise": true
-            }),
-            timeout_ms,
-        )?;
+        let params = json!({
+            "expression": expression,
+            "returnByValue": true,
+            "awaitPromise": true
+        });
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let result = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let left_ms = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+            match self.request_within(true, "Runtime.evaluate", params.clone(), left_ms) {
+                // The script waited for a page that another one replaced; it asks the new one.
+                Err(error)
+                    if left_ms > 0 && PAGE_GONE.iter().any(|g| error.message.contains(g)) => {}
+                result => break result?,
+            }
+        };
         if let Some(exception) = result.get("exceptionDetails") {
             let text = exception
                 .pointer("/exception/description")

@@ -26,6 +26,13 @@ const PROFILE_DIR: &str = ".firefox-profile";
 const EVALUATE: &str = "script.evaluate";
 /// The event of a page that takes the place of another.
 const PAGE_EVENT: &str = "browsingContext.navigationCommitted";
+/// The event of a page that was asked for, and the ones after which none is on its way.
+const LOADING_EVENT: &str = "browsingContext.navigationStarted";
+const NOT_LOADING_EVENTS: [&str; 3] = [
+    "browsingContext.navigationFailed",
+    "browsingContext.fragmentNavigated",
+    "browsingContext.downloadWillBegin",
+];
 
 impl FirefoxBackend {
     /// What a session can do on this machine, which may have no `ffmpeg` for clips.
@@ -130,6 +137,7 @@ impl FirefoxBackend {
             ws,
             context: String::new(),
             next_id: 0,
+            loading: false,
             limits,
             recording: None,
             _profile: profile,
@@ -174,6 +182,8 @@ struct Bidi {
     context: String,
     /// The id of the last command sent.
     next_id: u64,
+    /// Whether another page was asked for and has not taken this one's place yet.
+    loading: bool,
     limits: Limits,
     recording: Option<Film>,
     /// Removed once the browser is gone.
@@ -219,13 +229,17 @@ impl Bidi {
                 self.keep_frame(replied, &message)?;
                 continue;
             }
+            let context = message.pointer("/params/context").and_then(Value::as_str);
+            if context != Some(&self.context) {
+                continue;
+            }
             match message.get("method").and_then(Value::as_str) {
-                Some(PAGE_EVENT)
-                    if message.pointer("/params/context").and_then(Value::as_str)
-                        == Some(&self.context) =>
-                {
+                Some(PAGE_EVENT) => {
+                    self.loading = false;
                     return Ok(Served::NewPage);
                 }
+                Some(LOADING_EVENT) => self.loading = true,
+                Some(event) if NOT_LOADING_EVENTS.contains(&event) => self.loading = false,
                 _ => {}
             }
         }
@@ -330,7 +344,9 @@ impl Bidi {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| CaptureError::environment("the browser opened no page"))?;
-        self.request("session.subscribe", &json!({ "events": [PAGE_EVENT] }))?;
+        let mut events = vec![PAGE_EVENT, LOADING_EVENT];
+        events.extend(NOT_LOADING_EVENTS);
+        self.request("session.subscribe", &json!({ "events": events }))?;
         self.apply_environment(environment)?;
         Ok(())
     }
@@ -391,6 +407,17 @@ fn key_event(kind: &str, key: char) -> Value {
 }
 
 impl Browser for Bidi {
+    fn await_navigation(&mut self, limit_ms: u64) -> Result<bool, CaptureError> {
+        let was_loading = self.loading;
+        let deadline = Instant::now() + Duration::from_millis(limit_ms);
+        while self.loading {
+            if let Served::Deadline = self.serve(None, deadline)? {
+                break;
+            }
+        }
+        Ok(was_loading)
+    }
+
     fn navigate(&mut self, url: &str, timeout_ms: u64) -> Result<(), CaptureError> {
         self.request_within(
             "browsingContext.navigate",
