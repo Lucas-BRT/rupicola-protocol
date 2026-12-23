@@ -29,10 +29,7 @@ fn main() -> Result<(), CaptureError> {
     };
 
     let plan = Plan {
-        target: Target {
-            command: PAGE.to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::url(PAGE),
         environment: Environment::new(VIEWPORT),
         steps: vec![
             Step::Checkpoint {

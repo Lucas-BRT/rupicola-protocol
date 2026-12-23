@@ -1,5 +1,4 @@
 use crate::backend::session_bus::{RUNTIME_DIR, SessionBus};
-use crate::session::Target;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -58,11 +57,11 @@ impl LinuxWaylandBackend {
     }
 
     /// The command that starts the target as a client of the compositor's `socket`.
-    pub(crate) fn app(target: &Target, scratch: &Path, socket: &str) -> Command {
-        let mut command = Command::new(&target.command);
+    pub(crate) fn app((command, args): (&str, &[String]), scratch: &Path, socket: &str) -> Command {
+        let mut command = Command::new(command);
         Self::private_env(&mut command, scratch);
         command
-            .args(&target.args)
+            .args(args)
             .env("WAYLAND_DISPLAY", socket)
             .env("GDK_BACKEND", "wayland")
             .env("QT_QPA_PLATFORM", "wayland")

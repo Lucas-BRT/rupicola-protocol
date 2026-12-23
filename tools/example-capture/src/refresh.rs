@@ -58,10 +58,7 @@ fn capture_web_app(
     let mut environment = Environment::new(WEB_VIEWPORT);
     environment.warmup_ms = WEB_WARMUP_MS;
     let result = Walkthrough {
-        target: Target {
-            command: url,
-            args: vec![],
-        },
+        target: Target::url(url),
         environment,
         actions,
         hold_ms: record_video_ms,
@@ -180,13 +177,13 @@ fn capture_gtk4_app(root: &Path) {
     let mut environment = Environment::new(GTK_VIEWPORT);
     environment.warmup_ms = GTK_WARMUP_MS;
     Walkthrough {
-        target: Target {
-            command: target_dir
+        target: Target::program(
+            target_dir
                 .join("debug/gtk4-notes")
                 .to_string_lossy()
                 .into_owned(),
-            args: vec![],
-        },
+            &[],
+        ),
         environment,
         actions: vec![],
         hold_ms: GTK_HOLD_MS,

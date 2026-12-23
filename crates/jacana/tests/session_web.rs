@@ -41,10 +41,7 @@ fn plan(url: &str, steps: Vec<Step>) -> Plan {
     environment.color_scheme = Some(ColorScheme::Dark);
     environment.ui_tree = UiTreeMode::Full;
     Plan {
-        target: Target {
-            command: url.to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment,
         steps,
         allow_degraded: false,

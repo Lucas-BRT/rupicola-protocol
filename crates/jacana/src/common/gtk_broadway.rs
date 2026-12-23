@@ -54,6 +54,7 @@ impl CaptureBackend for GtkBroadwayBackend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
+        let program = target.as_program()?;
         Runtime::require(Tool(BROADWAY_DAEMON))?;
         let daemon = Runtime::spawn(self.daemon())
             .map_err(|e| CaptureError::environment(format!("run {BROADWAY_DAEMON}: {e}")))?;
@@ -61,15 +62,12 @@ impl CaptureBackend for GtkBroadwayBackend {
         let mut processes = Processes(vec![daemon]);
         Self::wait_for_daemon(self)?;
 
-        let app = Runtime::spawn(self.app(target))
-            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
+        let app = Runtime::spawn(self.app(program))
+            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
         processes.0.push(app);
         Runtime::sleep(environment.warmup_ms);
 
-        let page = Target {
-            command: self.page_url(),
-            args: Vec::new(),
-        };
+        let page = Target::url(self.page_url());
         let inner = CaptureBackend::start(&self.web, &page, environment, out)?;
         Ok(Box::new(BroadwaySession { inner, processes }))
     }

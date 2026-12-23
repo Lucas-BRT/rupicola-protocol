@@ -1,7 +1,7 @@
 use super::dom_tree::DomTree;
 use super::web::WebBackend;
 use crate::session::{
-    CaptureError, ColorScheme, Environment, ErrorClass, NetworkPolicy, Target, WaitCondition,
+    CaptureError, ColorScheme, Environment, ErrorClass, NetworkPolicy, WaitCondition,
 };
 use jacana_protocol::{UiAction, UiSnapshot};
 use serde::{Deserialize, Serialize};
@@ -85,15 +85,15 @@ impl<'a> DriverRequest<'a> {
         })
     }
 
-    /// The command that opens `target` in `environment` with the backend's browser.
+    /// The command that opens `url` in `environment` with the backend's browser.
     pub(crate) fn launch(
         backend: &'a WebBackend,
-        target: &'a Target,
+        url: &'a str,
         environment: &'a Environment,
     ) -> Self {
         Self::Launch {
             engine: &backend.browser_engine,
-            url: &target.command,
+            url,
             viewport: environment.viewport,
             scale: environment.scale,
             color_scheme: environment.color_scheme,

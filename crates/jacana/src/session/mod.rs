@@ -60,12 +60,71 @@ pub fn checked_id(id: &str) -> Result<&str, CaptureError> {
     }
 }
 
-/// What is captured: an executable (desktop backends) or a URL (web backends).
+/// What is captured. A backend refuses a kind of target it cannot open.
+///
+/// As JSON: `{"url": "https://example.com"}`, `{"program": {"command": "./app", "args": []}}`,
+/// `{"app": "org.example.app"}` or `"screen"`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub struct Target {
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
+#[serde(rename_all = "kebab-case")]
+pub enum Target {
+    /// A page for a web backend.
+    Url(String),
+    /// An executable for a desktop backend.
+    Program {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    /// An application installed on a device: on Android a package (`org.example.app`) or a
+    /// `package/activity`.
+    App(String),
+    /// Whatever a device already shows.
+    Screen,
+}
+
+impl Target {
+    #[must_use]
+    pub fn url(url: impl Into<String>) -> Self {
+        Self::Url(url.into())
+    }
+
+    #[must_use]
+    pub fn program(command: impl Into<String>, args: &[&str]) -> Self {
+        Self::Program {
+            command: command.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
+    /// The URL to open, for the backends that open one.
+    pub(crate) fn as_url(&self) -> Result<&str, CaptureError> {
+        match self {
+            Self::Url(url) => Ok(url),
+            other => Err(other.refused("a URL")),
+        }
+    }
+
+    /// The program to run and its arguments, for the backends that run one.
+    #[cfg(unix)]
+    pub(crate) fn as_program(&self) -> Result<(&str, &[String]), CaptureError> {
+        match self {
+            Self::Program { command, args } => Ok((command, args)),
+            other => Err(other.refused("a program")),
+        }
+    }
+
+    /// The error of a backend that captures `wanted` instead.
+    pub(crate) fn refused(&self, wanted: &str) -> CaptureError {
+        let kind = match self {
+            Self::Url(_) => "a URL",
+            Self::Program { .. } => "a program",
+            Self::App(_) => "an app of a device",
+            Self::Screen => "the screen of a device",
+        };
+        CaptureError::environment(format!(
+            "this backend captures {wanted}, and the target is {kind}"
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

@@ -151,10 +151,7 @@ const VIEWPORT: [u32; 2] = [800, 600];
 
 fn plan(steps: Vec<Step>, allow_degraded: bool) -> Plan {
     Plan {
-        target: Target {
-            command: "app".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::program("app", &[]),
         environment: Environment::new(VIEWPORT),
         steps,
         allow_degraded,
@@ -358,7 +355,7 @@ fn a_full_page_checkpoint_a_backend_cannot_take_refuses_the_plan_or_is_skipped()
 
 #[test]
 fn a_plan_without_a_tree_mode_means_off() {
-    let json = r#"{"target":{"command":"app"},"environment":{"viewport":[800,600]},"steps":[]}"#;
+    let json = r#"{"target":{"program":{"command":"app"}},"environment":{"viewport":[800,600]},"steps":[]}"#;
     let plan: Plan = serde_json::from_str(json).unwrap();
     assert_eq!(plan.environment.ui_tree, UiTreeMode::Off);
     assert!(!plan.needs().contains(Capability::UiTree));

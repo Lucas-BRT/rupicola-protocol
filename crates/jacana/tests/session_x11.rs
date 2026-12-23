@@ -28,10 +28,7 @@ fn one_display_serves_two_checkpoints_and_a_clip() {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = 100;
     let plan = Plan {
-        target: Target {
-            command: "sleep".to_owned(),
-            args: vec![TARGET_SECONDS.to_owned()],
-        },
+        target: Target::program("sleep", &[TARGET_SECONDS]),
         environment,
         steps: vec![
             Step::Checkpoint {
@@ -70,10 +67,7 @@ fn a_recording_stopped_at_once_still_yields_a_clip() {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = 0;
     let plan = Plan {
-        target: Target {
-            command: "sleep".to_owned(),
-            args: vec![TARGET_SECONDS.to_owned()],
-        },
+        target: Target::program("sleep", &[TARGET_SECONDS]),
         environment,
         steps: vec![
             Step::StartRecording,
@@ -127,10 +121,7 @@ fn a_display_in_use_is_refused_instead_of_captured() {
     let other = OtherServer::start();
     let out = std::env::temp_dir().join("jacana-session-x11-in-use");
     let plan = Plan {
-        target: Target {
-            command: "sleep".to_owned(),
-            args: vec![TARGET_SECONDS.to_owned()],
-        },
+        target: Target::program("sleep", &[TARGET_SECONDS]),
         environment: Environment::new(VIEWPORT),
         steps: Vec::new(),
         allow_degraded: false,
@@ -153,10 +144,7 @@ fn a_missing_target_is_a_target_error_and_leaves_nothing_running() {
     }
     let out = std::env::temp_dir().join("jacana-session-x11-missing");
     let plan = Plan {
-        target: Target {
-            command: "/nonexistent/jacana-target".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::program("/nonexistent/jacana-target", &[]),
         environment: Environment::new(VIEWPORT),
         steps: Vec::new(),
         allow_degraded: false,
@@ -169,10 +157,7 @@ fn a_missing_target_is_a_target_error_and_leaves_nothing_running() {
 #[test]
 fn an_unsafe_id_is_refused_before_anything_starts() {
     let plan = Plan {
-        target: Target {
-            command: "sleep".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::program("sleep", &[]),
         environment: Environment::new(VIEWPORT),
         steps: vec![Step::Checkpoint {
             id: "../escape".to_owned(),
@@ -214,13 +199,13 @@ fn an_app_that_is_already_open_is_captured_too() {
 }
 
 fn gtk4_app() -> Target {
-    Target {
-        command: "/usr/bin/python3".to_owned(),
-        args: vec![format!(
+    Target::program(
+        "/usr/bin/python3",
+        &[&format!(
             "{}/tests/fixtures/gtk4_app.py",
             env!("CARGO_MANIFEST_DIR")
         )],
-    }
+    )
 }
 
 #[test]

@@ -28,10 +28,7 @@ struct Fixture {
 impl Fixture {
     fn page() -> Self {
         Self {
-            target: Target {
-                command: PAGE.to_owned(),
-                args: Vec::new(),
-            },
+            target: Target::url(PAGE),
             button: "go",
             field: "field",
         }
@@ -40,13 +37,13 @@ impl Fixture {
     #[cfg(unix)]
     fn gtk4() -> Self {
         Self {
-            target: Target {
-                command: "/usr/bin/python3".to_owned(),
-                args: vec![format!(
+            target: Target::program(
+                "/usr/bin/python3",
+                &[&format!(
                     "{}/tests/fixtures/gtk4_app.py",
                     env!("CARGO_MANIFEST_DIR")
                 )],
-            },
+            ),
             button: "Go",
             field: "field",
         }
@@ -381,9 +378,10 @@ mod android {
             let mut environment = Fixture::environment();
             environment.warmup_ms = 0;
             Plan {
-                target: Target {
-                    command: command.to_owned(),
-                    args: Vec::new(),
+                target: if command.is_empty() {
+                    Target::Screen
+                } else {
+                    Target::App(command.to_owned())
                 },
                 environment,
                 steps,
@@ -402,10 +400,7 @@ mod android {
     fn it_declares_what_it_does() {
         let device = Device::new("declares");
         let fixture = Fixture {
-            target: Target {
-                command: String::new(),
-                args: Vec::new(),
-            },
+            target: Target::Screen,
             button: "Go",
             field: "field",
         };

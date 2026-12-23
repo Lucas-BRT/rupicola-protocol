@@ -63,11 +63,7 @@ use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
 use jacana_protocol::UiAction;
 
 let plan = Plan {
-    target: Target {
-        // A URL for web backends, an executable for desktop backends.
-        command: PAGE.to_owned(),
-        args: Vec::new(),
-    },
+    target: Target::url(PAGE),
     environment: Environment::new([480, 240]),
     steps: vec![
         Step::Checkpoint { id: "before".to_owned(), full_page: false },
@@ -94,7 +90,7 @@ A plan is plain data, so it can also be written as JSON and read with `serde_jso
 
 ```json
 {
-  "target": { "command": "https://example.com" },
+  "target": { "url": "https://example.com" },
   "environment": { "viewport": [480, 240], "warmup_ms": 0 },
   "steps": [
     { "step": "checkpoint", "id": "before" },
@@ -174,7 +170,7 @@ use jacana_protocol::UiAction;
 
 let backend = LinuxX11Backend::default();
 let plan = Plan {
-    target: Target { command: "./my-gtk-app".to_owned(), args: Vec::new() },
+    target: Target::program("./my-gtk-app", &[]),
     environment: Environment::new([640, 480]),
     steps: vec![
         Step::Checkpoint { id: "closed".to_owned(), full_page: false },
@@ -187,7 +183,7 @@ let plan = Plan {
 
 Each backend's `capabilities()` says what it can do; the [table below](#capture-backends-jacana) lists them.
 
-### 6. Annotate and make a GIF
+### 7. Annotate and make a GIF
 
 What a bundle holds can be annotated and turned into a GIF afterwards (both need the `ffmpeg` or `ffmpeg-vendored` feature, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
 
@@ -228,7 +224,7 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 | `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`, `python3` with libX11 and libXtst; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `waits`, `ui-tree`, `marks`, `video` |
 | `GtkBroadwayBackend` | Linux GTK4 (no X11/Wayland) | `gtk4-broadwayd`, `WebBackend` | `pointer`, `video` |
 | `LinuxWaylandBackend` | Linux Wayland (nested `cosmic-comp`) | those of `LinuxX11Backend`, and the compositor | `pointer`, `waits`, `ui-tree`, `video`. The compositor decides where the window goes, so the tree is relative to the window and a widget cannot be clicked by name. |
-| `AndroidAdbBackend` | Android Emulator / Device; the target is a package (`org.example.app`), a `package/activity`, or empty for what the screen shows | `adb` | `pointer`, `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
+| `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 
 Every backend takes screenshots, and pauses for a fixed time. The capabilities:
 
@@ -278,9 +274,10 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 - `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
 - `display_num` of `LinuxX11Backend` and `LinuxWaylandBackend` is an `Option<u16>`: unset, the default, takes the first free display. A display already in use is now an error; before, the session silently captured and clicked on whatever was running there.
 - Capabilities are finer: `Capability` gained `Widgets`, `Hover`, `Keyboard`, `Touch`, `Waits` and `Marks`, and the X11, Wayland and Android backends no longer declare `Actions`, most of which they refused halfway through a plan. Such a plan is now refused before it starts.
-- `AndroidAdbBackend` launches its target and stops it at the end; it used to ignore it. An empty command keeps the old behaviour. Coordinates are always logical units; they used to be pixels until a tree had been read. Build it with `..AndroidAdbBackend::default()`: it has a new `adb` field.
+- `AndroidAdbBackend` launches its target and stops it at the end; it used to ignore it. `Target::Screen` keeps the old behaviour. Coordinates are always logical units; they used to be pixels until a tree had been read. Build it with `..AndroidAdbBackend::default()`: it has a new `adb` field.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 - `LinuxX11Backend` no longer shares the user's session bus, runtime directory and Wayland display with the application, as `LinuxWaylandBackend` already did not. An application that is already open is captured too; one that needs a service of the desktop session does not find it.
+- `Target` says what kind of thing it is: `Target::url("https://example.com")` for web backends, `Target::program("./app", &[])` for desktop ones, `Target::App("org.example.app".to_owned())` or `Target::Screen` for Android. In JSON: `{"url": "..."}`, `{"program": {"command": "...", "args": []}}`, `{"app": "..."}` and `"screen"`. A backend refuses the kinds it cannot open.
 - An external program that hangs ends the capture with an error: after a minute for small tools, after 15 minutes for encoding a clip or running a vision model.
 
 ## Upgrading from 0.2.0

@@ -53,6 +53,7 @@ impl CaptureBackend for LinuxWaylandBackend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
+        let program = target.as_program()?;
         let mut session =
             XvfbSession::open(self, &self.compositor, self.display_num, environment, out)?;
         let scratch = session.scratch()?;
@@ -64,10 +65,10 @@ impl CaptureBackend for LinuxWaylandBackend {
         let compositor = Self::spawn_compositor(self, &session, &scratch)?;
         session.adopt(compositor);
         let socket = Self::wait_for_socket(&runtime, out)?;
-        let mut app_cmd = Self::app(target, &scratch, &socket);
+        let mut app_cmd = Self::app(program, &scratch, &socket);
         session.offer_tree(&mut app_cmd)?;
         let app = Runtime::spawn(app_cmd)
-            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
+            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
         session.adopt(app);
         Runtime::sleep(environment.warmup_ms);
         Ok(Box::new(session))

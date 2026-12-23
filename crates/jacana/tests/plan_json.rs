@@ -1,9 +1,9 @@
 //! The plan the README shows as JSON must stay readable as one.
 
-use jacana::session::{Capability, Plan, Step};
+use jacana::session::{Capability, Plan, Step, Target};
 
 const README_PLAN: &str = r#"{
-  "target": { "command": "https://example.com" },
+  "target": { "url": "https://example.com" },
   "environment": { "viewport": [480, 240], "warmup_ms": 0 },
   "steps": [
     { "step": "checkpoint", "id": "before" },
@@ -23,13 +23,13 @@ fn the_json_plan_in_the_readme_parses_with_defaults_for_what_it_omits() {
     assert_eq!(plan.steps.len(), STEPS);
     assert_eq!(plan.steps[1], Step::StartRecording);
     assert!(!plan.allow_degraded);
-    assert_eq!(plan.target.args, Vec::<String>::new());
+    assert_eq!(plan.target, Target::url("https://example.com"));
 }
 
 #[test]
 fn expanded_actions_parse_from_json_and_map_capabilities() {
     const EXPANDED_PLAN: &str = r#"{
-      "target": { "command": "https://example.com" },
+      "target": { "url": "https://example.com" },
       "environment": { "viewport": [800, 600], "warmup_ms": 0 },
       "steps": [
         { "step": "action", "action": { "action": "double-click", "target_id": "item" } },
@@ -65,4 +65,26 @@ fn environment_zoom_and_timezone_default_to_none_and_roundtrip() {
     let decoded: Environment = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded.zoom, Some(1.25));
     assert_eq!(decoded.timezone.as_deref(), Some("UTC"));
+}
+
+#[test]
+fn every_kind_of_target_reads_from_the_json_it_writes() {
+    for (json, target) in [
+        (
+            r#"{"url":"https://example.com"}"#,
+            Target::url("https://example.com"),
+        ),
+        (
+            r#"{"program":{"command":"./app","args":["-v"]}}"#,
+            Target::program("./app", &["-v"]),
+        ),
+        (
+            r#"{"app":"org.example.app"}"#,
+            Target::App("org.example.app".to_owned()),
+        ),
+        (r#""screen""#, Target::Screen),
+    ] {
+        assert_eq!(serde_json::from_str::<Target>(json).unwrap(), target);
+        assert_eq!(serde_json::to_string(&target).unwrap(), json);
+    }
 }

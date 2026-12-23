@@ -55,34 +55,32 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// The app `target` names; none when its command is empty.
+    /// The app `target` names; none for what the screen already shows.
     ///
     /// # Errors
     ///
     /// A target error for a name Android would not accept. The name reaches a shell on the
     /// device, so nothing else may pass.
     pub(crate) fn of(target: &Target) -> Result<Option<Self>, CaptureError> {
-        if target.command.is_empty() {
-            return Ok(None);
-        }
+        let name = match target {
+            Target::App(name) => name,
+            Target::Screen => return Ok(None),
+            other => return Err(other.refused("an app or the screen of a device")),
+        };
         let valid = |name: &str| {
             !name.is_empty()
                 && name
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_'))
         };
-        let (package, activity) = match target.command.split_once('/') {
+        let (package, activity) = match name.split_once('/') {
             Some((package, activity)) => (package, Some(activity)),
-            None => (target.command.as_str(), None),
+            None => (name.as_str(), None),
         };
         if !valid(package) || !activity.is_none_or(valid) {
             return Err(CaptureError::target(format!(
-                "'{}' is not an Android package or package/activity",
-                target.command
+                "'{name}' is not an Android package or package/activity"
             )));
-        }
-        if !target.args.is_empty() {
-            return Err(CaptureError::target("an Android app takes no arguments"));
         }
         Ok(Some(Self {
             package: package.to_owned(),
@@ -265,13 +263,9 @@ mod tests {
 
     #[test]
     fn only_android_names_reach_the_device_shell() {
-        let app = |command: &str| {
-            App::of(&Target {
-                command: command.to_owned(),
-                args: Vec::new(),
-            })
-        };
-        assert_eq!(app("").unwrap(), None);
+        let app = |command: &str| App::of(&Target::App(command.to_owned()));
+        assert_eq!(App::of(&Target::Screen).unwrap(), None);
+        assert!(App::of(&Target::url("https://example.com")).is_err());
         assert_eq!(
             app("org.example.app/.Main_2").unwrap(),
             Some(App {
@@ -280,6 +274,7 @@ mod tests {
             })
         );
         for refused in [
+            "",
             "a b",
             "app;reboot",
             "$(reboot)",

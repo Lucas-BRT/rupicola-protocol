@@ -41,10 +41,7 @@ fn annotates_a_session_screenshot_and_clip() {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     let plan = Plan {
-        target: Target {
-            command: "sleep".to_owned(),
-            args: vec![TARGET_SECONDS.to_owned()],
-        },
+        target: Target::program("sleep", &[TARGET_SECONDS]),
         environment,
         steps: vec![
             Step::StartRecording,
@@ -176,10 +173,7 @@ fn annotates_a_session_screenshot_and_clip() {
 fn android_session_reports_a_missing_adb_or_device_as_an_environment_error() {
     let backend = AndroidAdbBackend::default();
     assert_eq!(CaptureBackend::id(&backend), "mobile-android-adb");
-    let target = Target {
-        command: String::new(),
-        args: vec![],
-    };
+    let target = Target::Screen;
     let out = std::env::temp_dir().join("jacana-android-out");
     match CaptureBackend::start(&backend, &target, &Environment::new(VIEWPORT), &out) {
         // A device is attached: the session must be usable and end cleanly.

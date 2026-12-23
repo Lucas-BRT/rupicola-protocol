@@ -1,5 +1,4 @@
 use crate::backend::session_bus::SessionBus;
-use crate::session::Target;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -14,10 +13,14 @@ impl LinuxX11Backend {
     /// The command that starts the target on `display`, with `runtime` as its runtime directory.
     ///
     /// Toolkits prefer the user's own Wayland desktop to `display` when they can reach it.
-    pub(crate) fn app(target: &Target, display: &str, runtime: &Path) -> Command {
-        let mut command = Command::new(&target.command);
+    pub(crate) fn app(
+        (command, args): (&str, &[String]),
+        display: &str,
+        runtime: &Path,
+    ) -> Command {
+        let mut command = Command::new(command);
         command
-            .args(&target.args)
+            .args(args)
             .env("GDK_BACKEND", "x11")
             .env("GSK_RENDERER", "cairo")
             .env("QT_QPA_PLATFORM", "xcb")
@@ -39,11 +42,7 @@ mod tests {
 
     #[test]
     fn the_app_cannot_reach_the_desktop_of_the_user() {
-        let target = Target {
-            command: "app".to_owned(),
-            args: Vec::new(),
-        };
-        let command = LinuxX11Backend::app(&target, ":99", Path::new("/scratch/runtime"));
+        let command = LinuxX11Backend::app(("app", &[]), ":99", Path::new("/scratch/runtime"));
         let value = |name: &str| {
             command
                 .get_envs()

@@ -39,10 +39,7 @@ fn a_cosmic_app_is_captured_before_and_after_a_click() {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     let plan = Plan {
-        target: Target {
-            command: "cosmic-edit".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::program("cosmic-edit", &[]),
         environment,
         steps: vec![
             Step::Checkpoint {
@@ -100,10 +97,7 @@ fn a_missing_compositor_is_an_environment_error() {
     }
     let out = std::env::temp_dir().join("jacana-session-wayland-missing");
     let plan = Plan {
-        target: Target {
-            command: "cosmic-edit".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::program("cosmic-edit", &[]),
         environment: Environment::new(VIEWPORT),
         steps: Vec::new(),
         allow_degraded: false,

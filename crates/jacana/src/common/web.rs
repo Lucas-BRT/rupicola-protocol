@@ -94,7 +94,8 @@ impl CaptureBackend for WebBackend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
-        crate::common::network::check_network_url(environment.network_policy, &target.command)?;
+        let url = target.as_url()?;
+        crate::common::network::check_network_url(environment.network_policy, url)?;
         Runtime::create_dir_all(out)
             .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
         let child = Runtime::spawn(self.driver())
@@ -120,7 +121,7 @@ impl CaptureBackend for WebBackend {
                 scale: environment.scale,
             },
         };
-        session.call(&DriverRequest::launch(self, target, environment))?;
+        session.call(&DriverRequest::launch(self, url, environment))?;
         Ok(Box::new(session))
     }
 }

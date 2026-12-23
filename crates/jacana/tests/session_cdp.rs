@@ -217,10 +217,7 @@ fn cdp_answers_requests_of_the_page_during_a_delay() {
         },
     };
     let plan = Plan {
-        target: Target {
-            command: PUBLIC_URL.to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::url(PUBLIC_URL),
         environment,
         steps: vec![
             Step::Wait {
@@ -288,10 +285,7 @@ fn cdp_click_activates_delegated_and_normal_navigation_links() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Action {
@@ -344,10 +338,7 @@ fn cdp_settles_cross_document_view_transition_before_next_click() {
     env.warmup_ms = 0;
     env.network_policy = NetworkPolicy::Unrestricted;
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Action {
@@ -391,10 +382,7 @@ fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
     env.warmup_ms = 1200;
     env.network_policy = NetworkPolicy::Unrestricted;
     let plan = Plan {
-        target: Target {
-            command: format!("{panel_url}/login"),
-            args: Vec::new(),
-        },
+        target: Target::url(format!("{panel_url}/login")),
         environment: env,
         steps: vec![
             Step::Action {
@@ -484,10 +472,7 @@ fn cdp_supports_actions_wait_and_full_page_without_playwright() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -556,10 +541,7 @@ fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
     env.frame_interval_ms = Some(16);
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -683,10 +665,7 @@ fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
     env.frame_interval_ms = Some(16);
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::StartRecording,
@@ -775,10 +754,7 @@ fn cdp_key_presses_type_move_focus_and_submit() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Action {
@@ -824,10 +800,7 @@ fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     env.frame_interval_ms = Some(16);
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -886,10 +859,7 @@ fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -958,10 +928,7 @@ fn cdp_records_video_clip_without_playwright() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -1015,10 +982,7 @@ fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -1083,10 +1047,7 @@ fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensiti
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {
@@ -1140,10 +1101,7 @@ fn cdp_applies_environment_zoom_and_timezone_overrides() {
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
-        target: Target {
-            command: url,
-            args: Vec::new(),
-        },
+        target: Target::url(url),
         environment: env,
         steps: vec![
             Step::Wait {

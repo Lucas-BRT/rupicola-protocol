@@ -37,10 +37,7 @@ fn plan(mode: UiTreeMode) -> Plan {
     let mut environment = Environment::new(VIEWPORT);
     environment.ui_tree = mode;
     Plan {
-        target: Target {
-            command: String::new(),
-            args: Vec::new(),
-        },
+        target: Target::Screen,
         environment,
         steps: vec![Step::Checkpoint {
             id: "screen".to_owned(),

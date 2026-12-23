@@ -11,10 +11,7 @@ pub fn capture(framework: &str, command: &str) -> Result<(), String> {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     Walkthrough {
-        target: Target {
-            command: command.into(),
-            args: vec![],
-        },
+        target: Target::program(command, &[]),
         environment,
         actions: vec![],
         hold_ms: HOLD_MS,

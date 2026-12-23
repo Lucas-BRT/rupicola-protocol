@@ -31,13 +31,13 @@ fn a_gtk4_app_is_captured_without_x11() {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     let plan = Plan {
-        target: Target {
-            command: "/usr/bin/python3".to_owned(),
-            args: vec![format!(
+        target: Target::program(
+            "/usr/bin/python3",
+            &[&format!(
                 "{}/tests/fixtures/gtk4_app.py",
                 env!("CARGO_MANIFEST_DIR")
             )],
-        },
+        ),
         environment,
         steps: vec![Step::Checkpoint {
             id: "notes".to_owned(),

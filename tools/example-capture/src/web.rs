@@ -26,10 +26,7 @@ pub fn capture(framework: &str, url: Option<&str>) -> Result<(), String> {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     let result = Walkthrough {
-        target: Target {
-            command: url,
-            args: vec![],
-        },
+        target: Target::url(url),
         environment,
         actions: vec![
             UiAction::Click {

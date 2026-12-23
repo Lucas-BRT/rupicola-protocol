@@ -1,5 +1,4 @@
 use super::web::WebBackend;
-use crate::session::Target;
 use std::process::{Command, Stdio};
 
 /// Program that serves GTK4 apps over HTTP.
@@ -58,10 +57,10 @@ impl GtkBroadwayBackend {
     }
 
     /// The command that starts the GTK4 app on the daemon.
-    pub(crate) fn app(&self, target: &Target) -> Command {
-        let mut command = Command::new(&target.command);
+    pub(crate) fn app(&self, (command, args): (&str, &[String])) -> Command {
+        let mut command = Command::new(command);
         command
-            .args(&target.args)
+            .args(args)
             .env("GDK_BACKEND", "broadway")
             .env("BROADWAY_DISPLAY", self.display())
             .stdout(Stdio::null())

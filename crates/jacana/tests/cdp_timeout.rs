@@ -48,10 +48,7 @@ fn plan() -> Plan {
     let mut environment = Environment::new([800, 600]);
     environment.timeout_ms = Some(STEP_TIMEOUT_MS);
     Plan {
-        target: Target {
-            command: "about:blank".to_owned(),
-            args: Vec::new(),
-        },
+        target: Target::url("about:blank"),
         environment,
         steps: Vec::new(),
         allow_degraded: false,

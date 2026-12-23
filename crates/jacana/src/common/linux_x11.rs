@@ -22,12 +22,13 @@ impl CaptureBackend for LinuxX11Backend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
+        let program = target.as_program()?;
         let mut session = XvfbSession::open(self, "xvfb", self.display_num, environment, out)?;
         let runtime = session.runtime_dir()?;
-        let mut app_cmd = Self::app(target, session.display(), &runtime);
+        let mut app_cmd = Self::app(program, session.display(), &runtime);
         session.offer_tree(&mut app_cmd)?;
         let app = Runtime::spawn(app_cmd)
-            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
+            .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
         session.adopt(app);
         Runtime::sleep(environment.warmup_ms);
         Ok(Box::new(session))
