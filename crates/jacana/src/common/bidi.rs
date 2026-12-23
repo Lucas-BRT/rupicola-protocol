@@ -4,6 +4,7 @@ use crate::backend::FirefoxBackend;
 use crate::backend::firefox::{
     FIREFOX_CANDIDATES, FIREFOX_PATHS, PREFERENCES_FILE, STYLES, STYLES_FILE,
 };
+use crate::common::gate::{Gate, explain};
 use crate::common::keys;
 use crate::common::network::check_network_url;
 use crate::common::runtime::{Child, ReadMessage, Runtime};
@@ -13,18 +14,16 @@ use crate::common::web_session::{
 };
 use crate::common::ws::{Endpoint, WsClient};
 use crate::session::{
-    Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, NetworkPolicy,
-    Target,
+    Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, Target,
 };
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Folder, inside the output directory, that holds the browser's profile for a session.
 const PROFILE_DIR: &str = ".firefox-profile";
 const EVALUATE: &str = "script.evaluate";
-/// The event of a request that waits for a decision.
-const REQUEST_EVENT: &str = "network.beforeRequestSent";
 /// The event of a page that takes the place of another.
 const PAGE_EVENT: &str = "browsingContext.navigationCommitted";
 
@@ -43,13 +42,17 @@ impl FirefoxBackend {
     .with_clips();
 
     /// Writes what the profile in `profile` sets.
-    fn prepare(environment: &Environment, profile: &Path) -> std::io::Result<()> {
+    fn prepare(
+        environment: &Environment,
+        profile: &Path,
+        proxy: Option<SocketAddr>,
+    ) -> std::io::Result<()> {
         let styles = profile.join(STYLES_FILE);
         if let Some(dir) = styles.parent() {
             Runtime::create_dir_all(dir)?;
         }
         Runtime::write(&styles, STYLES.as_bytes())?;
-        let preferences = Self::preferences(environment);
+        let preferences = Self::preferences(environment, proxy);
         Runtime::write(&profile.join(PREFERENCES_FILE), preferences.as_bytes())
     }
 
@@ -92,9 +95,24 @@ impl CaptureBackend for FirefoxBackend {
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let url = target.as_url()?;
         check_network_url(environment.network_policy, url)?;
+        let gate = Gate::of(environment.network_policy)?;
+        self.open(url, environment, out, gate)
+    }
+}
+
+impl FirefoxBackend {
+    /// Starts a session whose browser reaches everything through `gate`, if there is one.
+    pub(crate) fn open(
+        &self,
+        url: &str,
+        environment: &Environment,
+        out: &Path,
+        gate: Option<Gate>,
+    ) -> Result<Box<dyn CaptureSession>, CaptureError> {
+        let proxy = gate.as_ref().map(Gate::address);
         let limits = Limits::of(environment);
         let profile = Profile::create(out, PROFILE_DIR)?;
-        Self::prepare(environment, profile.path())
+        Self::prepare(environment, profile.path(), proxy)
             .map_err(|e| CaptureError::environment(format!("write the browser's profile: {e}")))?;
         let mut child = Runtime::spawn(self.launch(profile.path())).map_err(|e| {
             CaptureError::environment(format!("run {}: {e}", self.browser_bin.display()))
@@ -111,9 +129,9 @@ impl CaptureBackend for FirefoxBackend {
             context: String::new(),
             next_id: 0,
             limits,
-            network_policy: environment.network_policy,
             recording: None,
             _profile: profile,
+            gate,
         };
         let mut effective = EffectiveEnvironment {
             backend: self.id().to_owned(),
@@ -155,10 +173,10 @@ struct Bidi {
     /// The id of the last command sent.
     next_id: u64,
     limits: Limits,
-    network_policy: NetworkPolicy,
     recording: Option<Film>,
     /// Removed once the browser is gone.
     _profile: Profile,
+    gate: Option<Gate>,
 }
 
 impl Bidi {
@@ -200,7 +218,6 @@ impl Bidi {
                 continue;
             }
             match message.get("method").and_then(Value::as_str) {
-                Some(REQUEST_EVENT) => self.decide(&message)?,
                 Some(PAGE_EVENT)
                     if message.pointer("/params/context").and_then(Value::as_str)
                         == Some(&self.context) =>
@@ -248,23 +265,6 @@ impl Bidi {
         };
         let clock = asked.duration_since(film.started).as_secs_f64();
         film.recording.add(Some(clock), Some(data))
-    }
-
-    /// Lets a request of the page go on when the network policy allows it.
-    fn decide(&mut self, event: &Value) -> Result<(), CaptureError> {
-        let blocked = event.pointer("/params/isBlocked").and_then(Value::as_bool);
-        let field = |path| event.pointer(path).and_then(Value::as_str);
-        let (Some(true), Some(request)) = (blocked, field("/params/request/request")) else {
-            return Ok(());
-        };
-        let url = field("/params/request/url").unwrap_or_default();
-        let method = if check_network_url(self.network_policy, url).is_ok() {
-            "network.continueRequest"
-        } else {
-            "network.failRequest"
-        };
-        self.send(method, &json!({ "request": request }))
-            .map(|_| ())
     }
 
     /// Sends a command and returns its result. A browser that stays silent is a target error,
@@ -330,13 +330,6 @@ impl Bidi {
             .ok_or_else(|| CaptureError::environment("the browser opened no page"))?;
         self.request("session.subscribe", &json!({ "events": [PAGE_EVENT] }))?;
         self.apply_environment(environment)?;
-        if self.network_policy == NetworkPolicy::PublicOnly {
-            self.request("session.subscribe", &json!({ "events": [REQUEST_EVENT] }))?;
-            self.request(
-                "network.addIntercept",
-                &json!({ "phases": ["beforeRequestSent"] }),
-            )?;
-        }
         Ok(())
     }
 
@@ -403,9 +396,12 @@ impl Browser for Bidi {
             timeout_ms,
         )
         .map(|_| ())
-        .map_err(|error| CaptureError {
-            message: format!("{url} did not load: {}", error.message),
-            ..error
+        .map_err(|error| {
+            let error = CaptureError {
+                message: format!("{url} did not load: {}", error.message),
+                ..error
+            };
+            explain(self.gate.as_ref(), error)
         })
     }
 

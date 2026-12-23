@@ -163,111 +163,6 @@ fn serve_page(html: &'static str) -> (String, std::thread::JoinHandle<()>) {
     serve_pages(vec![("/", html)])
 }
 
-/// Asks for something while the plan waits, and says whether it came during the wait.
-#[cfg(unix)]
-const FETCH_DURING_DELAY_HTML: &str = r#"<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Fetch during a delay</title></head>
-<body>
-  <p id="data">none</p><p id="private">none</p>
-  <script>
-    const report = (id, text) => { document.getElementById(id).textContent = text; };
-    setTimeout(() => {
-      const asked = performance.now();
-      const speed = () => (performance.now() - asked < 1000 ? "at once" : "late");
-      fetch("/data").then(() => report("data", `data ${speed()}`));
-      fetch("http://127.0.0.1:9/").catch(() => report("private", `refused ${speed()}`));
-    }, 100);
-  </script>
-</body>
-</html>"#;
-
-/// The network policy decides on each request of the page, also while the plan only waits.
-/// `through` is the backend that runs the program it gets, `fixtures/<script>` in front of
-/// `browser`.
-#[cfg(unix)]
-fn answers_requests_of_the_page_during_a_delay<B: CaptureBackend>(
-    script: &str,
-    browser: &std::path::Path,
-    through: impl Fn(std::path::PathBuf) -> B,
-) {
-    /// Public, so the policy lets it through; the proxy keeps it on this machine.
-    const PUBLIC_URL: &str = "http://1.1.1.1/";
-    /// Longer than the second the page calls late.
-    const DELAY_MS: u64 = 2_000;
-
-    let (url, _srv) = serve_pages(vec![("/", FETCH_DURING_DELAY_HTML), ("/data", "data")]);
-    let out = support::out_dir(&format!("delay-test-{script}"));
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(&out).unwrap();
-    // Copied, not written: running a file this process has open for writing fails.
-    let wrapper = out.join("browser");
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::copy(fixtures.join(script), &wrapper).unwrap();
-    std::fs::set_permissions(
-        &wrapper,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    std::fs::write(
-        out.join("browser.conf"),
-        format!(
-            "browser='{}'\nproxy='{}'\n",
-            browser.display(),
-            url.trim_end_matches('/')
-        ),
-    )
-    .unwrap();
-    let backend = through(wrapper);
-
-    let mut environment = Environment::new([800, VIEWPORT_HEIGHT]);
-    environment.warmup_ms = 0;
-    environment.network_policy = NetworkPolicy::PublicOnly;
-    let shows = |text: &str| Step::Wait {
-        condition: WaitCondition::Text {
-            text: text.to_owned(),
-        },
-    };
-    let plan = Plan {
-        target: Target::url(PUBLIC_URL),
-        environment,
-        steps: vec![
-            Step::Wait {
-                condition: WaitCondition::Delay { ms: DELAY_MS },
-            },
-            shows("data at once"),
-            shows("refused at once"),
-        ],
-        allow_degraded: false,
-    };
-    run_plan(&backend, &plan, &out.join("capture")).unwrap();
-    let _ = std::fs::remove_dir_all(&out);
-}
-
-#[cfg(unix)]
-#[test]
-fn chromium_answers_requests_of_the_page_during_a_delay() {
-    if let Some(found) = support::chromium() {
-        answers_requests_of_the_page_during_a_delay(
-            "proxied_chromium.sh",
-            &found.browser_bin,
-            jacana::CdpBackend::new,
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn firefox_answers_requests_of_the_page_during_a_delay() {
-    if let Some(found) = support::firefox() {
-        answers_requests_of_the_page_during_a_delay(
-            "proxied_firefox.sh",
-            &found.browser_bin,
-            jacana::FirefoxBackend::new,
-        );
-    }
-}
-
 fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -282,11 +177,6 @@ fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread
                 .next()
                 .and_then(|line| line.split_whitespace().nth(1))
                 .unwrap_or("/");
-            // A proxy is asked for the whole URL.
-            let path = path
-                .strip_prefix("http://")
-                .and_then(|rest| rest.find('/').map(|at| &rest[at..]))
-                .unwrap_or(path);
             let html = pages
                 .iter()
                 .find_map(|(route, body)| (*route == path).then_some(*body))

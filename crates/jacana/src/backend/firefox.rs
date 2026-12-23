@@ -1,5 +1,6 @@
 use crate::session::{ColorScheme, Environment};
 use std::fmt::Write as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -48,6 +49,19 @@ const PREFERENCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Preferences that leave the proxy as the only way out.
+const PROXIED: &[(&str, &str)] = &[
+    ("network.proxy.type", "1"),
+    ("network.proxy.no_proxies_on", "\"\""),
+    ("network.proxy.allow_hijacking_localhost", "true"),
+    ("network.proxy.allow_bypass", "false"),
+    ("network.proxy.failover_direct", "false"),
+    // These talk over UDP, which the proxy does not carry.
+    ("media.peerconnection.enabled", "false"),
+    ("network.webtransport.enabled", "false"),
+    ("network.http.http3.enable", "false"),
+];
+
 /// Web capture backend that drives an installed Firefox over `WebDriver` `BiDi`, with no driver
 /// program in between.
 #[derive(Clone, Debug)]
@@ -85,8 +99,9 @@ impl FirefoxBackend {
         command
     }
 
-    /// The preferences that make pages look as `environment` says.
-    pub(crate) fn preferences(environment: &Environment) -> String {
+    /// The preferences that make pages look as `environment` says. With a `proxy`, nothing
+    /// leaves the browser any other way.
+    pub(crate) fn preferences(environment: &Environment, proxy: Option<SocketAddr>) -> String {
         let mut script = String::new();
         let mut set = |name: &str, value: &str| {
             let _ = writeln!(script, "user_pref(\"{name}\", {value});");
@@ -104,6 +119,16 @@ impl FirefoxBackend {
             let locale = serde_json::Value::from(locale.as_str()).to_string();
             set("intl.accept_languages", &locale);
         }
+        if let Some(proxy) = proxy {
+            for (name, value) in PROXIED {
+                set(name, value);
+            }
+            for protocol in ["http", "ssl"] {
+                let name = format!("network.proxy.{protocol}");
+                set(&name, &format!("\"{}\"", proxy.ip()));
+                set(&format!("{name}_port"), &proxy.port().to_string());
+            }
+        }
         script
     }
 }
@@ -115,12 +140,12 @@ mod tests {
     #[test]
     fn preferences_follow_the_environment() {
         let mut environment = Environment::new([320, 240]);
-        let plain = FirefoxBackend::preferences(&environment);
+        let plain = FirefoxBackend::preferences(&environment, None);
         assert!(plain.contains("content-override\", 1);"));
         environment.color_scheme = Some(ColorScheme::Dark);
         environment.reduced_motion = true;
         environment.locale = Some("pt\"-BR".to_owned());
-        let set = FirefoxBackend::preferences(&environment);
+        let set = FirefoxBackend::preferences(&environment, None);
         assert!(set.contains("content-override\", 0);"));
         assert!(set.contains("prefersReducedMotion\", 1);"));
         assert!(set.contains(r#""intl.accept_languages", "pt\"-BR");"#));

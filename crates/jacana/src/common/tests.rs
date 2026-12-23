@@ -434,7 +434,7 @@ fn network_policy_public_only_blocks_private_and_allows_public() {
 fn cdp_backend_no_sandbox_is_opt_in() {
     let env = Environment::new([800, 600]);
     let profile = std::env::temp_dir().join("p");
-    let default_cmd = crate::backend::CdpBackend::new("chromium").launch(&env, &profile);
+    let default_cmd = crate::backend::CdpBackend::new("chromium").launch(&env, &profile, None);
     let default_args: Vec<_> = default_cmd
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
@@ -443,7 +443,7 @@ fn cdp_backend_no_sandbox_is_opt_in() {
 
     let opt_in_cmd = crate::backend::CdpBackend::new("chromium")
         .with_no_sandbox(true)
-        .launch(&env, &profile);
+        .launch(&env, &profile, None);
     let opt_in_args: Vec<_> = opt_in_cmd
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())

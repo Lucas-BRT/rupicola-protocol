@@ -1,10 +1,18 @@
 use crate::session::Environment;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Opens the URL the plan names. Chrome (seen in 159) otherwise asks for a public `http://` page
 /// over HTTPS, and refuses it when the site has none.
 const KEEP_HTTP: &str = "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable";
+/// Leave the proxy as the only way out: Chromium goes around it for the machine's own addresses,
+/// and for `WebRTC`.
+const PROXIED: [&str; 3] = [
+    "--proxy-bypass-list=<-loopback>",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+];
 /// The shell that gives the browser its pipes.
 #[cfg(unix)]
 const SHELL: &str = "sh";
@@ -105,8 +113,14 @@ impl CdpBackend {
     }
 
     /// The command that starts the browser with its `DevTools` protocol transport, a fresh
-    /// profile in `profile`, and a blank page.
-    pub(crate) fn launch(&self, environment: &Environment, profile: &Path) -> Command {
+    /// profile in `profile`, and a blank page. With a `proxy`, nothing leaves the browser any
+    /// other way.
+    pub(crate) fn launch(
+        &self,
+        environment: &Environment,
+        profile: &Path,
+        proxy: Option<SocketAddr>,
+    ) -> Command {
         let [width, height] = environment.viewport;
         #[cfg(unix)]
         let mut command = {
@@ -133,6 +147,9 @@ impl CdpBackend {
 
         if self.no_sandbox {
             command.arg("--no-sandbox");
+        }
+        if let Some(proxy) = proxy {
+            command.args(PROXIED).arg(format!("--proxy-server={proxy}"));
         }
         command
             .arg(format!("--window-size={width},{height}"))

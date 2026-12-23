@@ -6,7 +6,9 @@
 
 use crate::backend::CdpBackend;
 use crate::backend::cdp::{BROWSER_CANDIDATES, browser_paths};
+use crate::common::gate::{Gate, explain};
 use crate::common::keys::{self, KeyPress, SHIFT};
+use crate::common::network::check_network_url;
 use crate::common::runtime::{Child, ReadMessage, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::common::web_session::{
@@ -15,8 +17,7 @@ use crate::common::web_session::{
 #[cfg(not(unix))]
 use crate::common::ws::{Endpoint, WsClient};
 use crate::session::{
-    Capabilities, Capability, CaptureError, ColorScheme, EffectiveEnvironment, Environment,
-    NetworkPolicy, Target,
+    Capabilities, Capability, CaptureError, ColorScheme, EffectiveEnvironment, Environment, Target,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -84,13 +85,29 @@ impl CaptureBackend for CdpBackend {
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let url = target.as_url()?;
-        crate::common::network::check_network_url(environment.network_policy, url)?;
+        check_network_url(environment.network_policy, url)?;
+        let gate = Gate::of(environment.network_policy)?;
+        self.open(url, environment, out, gate)
+    }
+}
+
+impl CdpBackend {
+    /// Starts a session whose browser reaches everything through `gate`, if there is one.
+    pub(crate) fn open(
+        &self,
+        url: &str,
+        environment: &Environment,
+        out: &Path,
+        gate: Option<Gate>,
+    ) -> Result<Box<dyn CaptureSession>, CaptureError> {
+        let proxy = gate.as_ref().map(Gate::address);
         let limits = Limits::of(environment);
         let profile = Profile::create(out, PROFILE_DIR)?;
         #[cfg_attr(unix, expect(unused_mut, reason = "only the `WebSocket` needs it"))]
-        let mut child = Runtime::spawn(self.launch(environment, profile.path())).map_err(|e| {
-            CaptureError::environment(format!("run {}: {e}", self.browser_bin.display()))
-        })?;
+        let mut child =
+            Runtime::spawn(self.launch(environment, profile.path(), proxy)).map_err(|e| {
+                CaptureError::environment(format!("run {}: {e}", self.browser_bin.display()))
+            })?;
         #[cfg(unix)]
         if !child.has_pipes() {
             return Err(CaptureError::environment(
@@ -109,9 +126,9 @@ impl CaptureBackend for CdpBackend {
             session_id: String::new(),
             next_id: 0,
             limits,
-            network_policy: environment.network_policy,
             recording: None,
             _profile: profile,
+            gate,
         };
         let mut effective = EffectiveEnvironment {
             backend: self.id().to_owned(),
@@ -136,10 +153,10 @@ struct Cdp {
     /// The id of the last command sent.
     next_id: u64,
     limits: Limits,
-    network_policy: NetworkPolicy,
     recording: Option<Recording>,
     /// Removed once the browser is gone.
     _profile: Profile,
+    gate: Option<Gate>,
 }
 
 impl Cdp {
@@ -206,32 +223,6 @@ impl Cdp {
             .map_err(|e| CaptureError::environment(format!("read from the browser: {e}")))?;
         if reply.get("method").and_then(Value::as_str) == Some("Page.screencastFrame") {
             self.record_screencast_frame(&reply)?;
-            return Ok(None);
-        }
-        if self.network_policy == NetworkPolicy::PublicOnly
-            && reply.get("method").and_then(Value::as_str) == Some("Fetch.requestPaused")
-            && let Some(req_id) = reply.pointer("/params/requestId").and_then(Value::as_str)
-        {
-            let req_url = reply
-                .pointer("/params/request/url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let allowed =
-                crate::common::network::check_network_url(NetworkPolicy::PublicOnly, req_url)
-                    .is_ok();
-            if allowed {
-                let _ = self.send_only(
-                    true,
-                    "Fetch.continueRequest",
-                    json!({ "requestId": req_id }),
-                );
-            } else {
-                let _ = self.send_only(
-                    true,
-                    "Fetch.failRequest",
-                    json!({ "requestId": req_id, "errorReason": "BlockedByClient" }),
-                );
-            }
             return Ok(None);
         }
         if expected_id.is_some_and(|id| reply.get("id").and_then(Value::as_u64) == Some(id)) {
@@ -374,13 +365,6 @@ impl Cdp {
         )?;
         self.session_id = Self::text(&attached, "sessionId")?;
         self.apply_environment(environment)?;
-        if self.network_policy == NetworkPolicy::PublicOnly {
-            self.request(
-                true,
-                "Fetch.enable",
-                json!({ "patterns": [{ "urlPattern": "*" }] }),
-            )?;
-        }
         let _ = self.request(
             true,
             "Emulation.setFocusEmulationEnabled",
@@ -463,7 +447,8 @@ impl Browser for Cdp {
         let navigated =
             self.request_within(true, "Page.navigate", json!({ "url": url }), timeout_ms)?;
         if let Some(why) = navigated.get("errorText").and_then(Value::as_str) {
-            return Err(CaptureError::target(format!("{url} did not load: {why}")));
+            let error = CaptureError::target(format!("{url} did not load: {why}"));
+            return Err(explain(self.gate.as_ref(), error));
         }
         let _ = self.request(true, "Page.bringToFront", json!({}));
         Ok(())

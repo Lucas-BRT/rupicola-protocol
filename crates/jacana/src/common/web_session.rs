@@ -68,8 +68,8 @@ pub(crate) enum Mouse {
 
 /// What a browser's protocol offers. [`WebSession`] builds the rest of a session on it.
 ///
-/// Every method that waits also serves what the browser asks for meanwhile: requests that need
-/// the network policy's decision, and frames of the recording. Dropping one closes the browser.
+/// Every method that waits also takes the frames of the recording that arrive meanwhile. Dropping
+/// one closes the browser.
 pub(crate) trait Browser: Send {
     /// Loads `url`, giving the browser `timeout_ms` to answer.
     fn navigate(&mut self, url: &str, timeout_ms: u64) -> Result<(), CaptureError>;

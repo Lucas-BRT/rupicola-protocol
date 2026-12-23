@@ -15,14 +15,15 @@ pub enum NetworkPolicy {
     /// Any URL is permitted (suitable for trusted local dev targets).
     #[default]
     Unrestricted,
-    /// Only `http://` and `https://` targets resolving exclusively to public IP addresses are
-    /// permitted (blocks loopback, RFC1918 private networks, link-local / cloud metadata, IANA
-    /// special-purpose ranges, and userinfo credentials on initial navigation, redirects, and
-    /// subresources).
+    /// The browser reaches only public IP addresses: not loopback, private networks, link-local
+    /// and cloud metadata addresses, or the other IANA special-purpose ranges.
     ///
-    /// Note: without a filtering proxy, hostname-based URLs remain subject to DNS rebinding
-    /// between preflight resolution and the browser's own connection, and CDP `Fetch.enable`
-    /// only covers the attached page session (not independent workers or popups).
+    /// It holds for everything the browser does: redirects, frames, popups, workers and
+    /// `WebSocket`s as well as the target, which must also be an `http://` or `https://` URL
+    /// without credentials. The browser is given a proxy inside this process, which connects
+    /// only to addresses it has checked, so a DNS name whose answers change is no way around.
+    /// `WebRTC` gets no direct connections. The proxy connects by itself: a proxy configured on
+    /// the machine is not used.
     PublicOnly,
 }
 
@@ -54,6 +55,12 @@ impl NetworkPolicy {
         if self == Self::Unrestricted {
             return Ok(None);
         }
+        let (host, port) = Self::public_host(raw)?;
+        Ok(host.parse::<IpAddr>().is_err().then_some((host, port)))
+    }
+
+    /// The host and port of `raw`, unless the URL alone shows that it is not public.
+    pub(crate) fn public_host(raw: &str) -> Result<(String, u16), CaptureError> {
         let url = raw.trim();
         if url.is_empty() || url.chars().any(char::is_control) || url.contains(char::is_whitespace)
         {
@@ -78,15 +85,14 @@ impl NetworkPolicy {
                 "capture target host `localhost` is blocked by NetworkPolicy::PublicOnly",
             ));
         }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            if !Self::is_public_ip(ip) {
-                return Err(CaptureError::target(format!(
-                    "capture target IP `{ip}` is blocked by NetworkPolicy::PublicOnly"
-                )));
-            }
-            return Ok(None);
+        if let Ok(ip) = host.parse::<IpAddr>()
+            && !Self::is_public_ip(ip)
+        {
+            return Err(CaptureError::target(format!(
+                "capture target IP `{ip}` is blocked by NetworkPolicy::PublicOnly"
+            )));
         }
-        Ok(Some((host, port)))
+        Ok((host, port))
     }
 }
 

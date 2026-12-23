@@ -302,13 +302,13 @@ impl Runtime {
         path.is_file()
     }
 
-    /// Resolves `host:port` to its IP addresses.
-    pub(crate) fn lookup_ips(host: &str, port: u16) -> Result<Vec<std::net::IpAddr>, CaptureError> {
+    /// Resolves `host:port` to its addresses.
+    pub(crate) fn lookup(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, CaptureError> {
         use std::net::ToSocketAddrs as _;
         let addrs = (host, port).to_socket_addrs().map_err(|err| {
             CaptureError::target(format!("failed to resolve host `{host}`: {err}"))
         })?;
-        Ok(addrs.map(|addr| addr.ip()).collect())
+        Ok(addrs.collect())
     }
 
     pub(crate) fn create_dir_all(path: &Path) -> io::Result<()> {

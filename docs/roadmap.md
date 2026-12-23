@@ -39,7 +39,8 @@ A `Browser` implementation, as Chromium and Firefox have. Only on macOS: Apple s
 - Speaks WebDriver Classic, over HTTP. WebDriver BiDi, which the Firefox backend uses, is
   [not supported](https://web-platform-dx.github.io/web-features-explorer/features/webdriver-bidi/)
   by Safari. Look again before starting: with BiDi, most of `bidi.rs` would serve.
-- Classic has no events, so `NetworkPolicy::PublicOnly` cannot be enforced and must be refused.
+- `NetworkPolicy::PublicOnly` needs a browser that takes a proxy for one session. Unless Safari
+  turns out to, the policy must be refused.
   Clips would be made of screenshots, as in Firefox.
 - Safari has no headless mode, so it needs the desktop too.
 

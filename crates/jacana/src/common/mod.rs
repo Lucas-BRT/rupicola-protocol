@@ -8,6 +8,7 @@ pub(crate) mod bidi;
 pub(crate) mod cdp;
 #[cfg(feature = "ffmpeg")]
 pub(crate) mod desktop;
+pub(crate) mod gate;
 pub(crate) mod keys;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod linux_wayland;
