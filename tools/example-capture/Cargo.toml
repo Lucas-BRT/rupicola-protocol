@@ -10,5 +10,5 @@ publish = false
 workspace = true
 
 [dependencies]
-jacana = { workspace = true, features = ["sync", "ffmpeg"] }
+jacana = { workspace = true, features = ["ffmpeg"] }
 jacana-protocol.workspace = true

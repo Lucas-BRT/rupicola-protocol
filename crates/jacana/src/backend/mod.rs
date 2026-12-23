@@ -1,6 +1,5 @@
-//! What every flavour of the backends shares: their configuration, the commands they
-//! start and the logic around them. Only the waiting differs, and it lives in
-//! [`crate::sync`] and [`crate::asynchronous`].
+//! The backends as their users configure them, with the commands they start and what reads
+//! the answers. The sessions that drive those commands are in `common`.
 
 pub(crate) mod android_adb;
 pub(crate) mod android_ui;

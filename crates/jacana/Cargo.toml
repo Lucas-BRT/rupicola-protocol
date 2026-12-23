@@ -13,24 +13,16 @@ publish = false
 workspace = true
 
 [features]
-# Pick how captures run; none is on by default, and both may be on.
-# `sync` blocks on its processes; `async` runs them on tokio.
-sync = []
-async = ["dep:async-trait", "dep:tokio"]
 # Clips, annotations and Linux desktop capture. `ffmpeg` runs the one installed on the
 # machine; `ffmpeg-vendored` downloads one while building (GPL, about 170 MB unpacked).
 ffmpeg = []
 ffmpeg-vendored = ["ffmpeg"]
 
 [dependencies]
-maybe-async-cfg.workspace = true
-async-trait = { workspace = true, optional = true }
 jacana-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, optional = true, features = ["fs", "io-util", "net", "process", "rt", "time"] }
 
 [dev-dependencies]
 # Turns a feature on for this crate's own tests.
-jacana = { path = ".", features = ["sync", "async", "ffmpeg"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+jacana = { path = ".", features = ["ffmpeg"] }

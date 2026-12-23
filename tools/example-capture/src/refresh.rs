@@ -4,10 +4,10 @@
 
 use crate::media::Walkthrough;
 use crate::support::serve_dir;
-use jacana::session::{Environment, Target};
 #[cfg(unix)]
-use jacana::sync::LinuxX11Backend;
-use jacana::sync::{WebBackend, WebDiscovery as _};
+use jacana::LinuxX11Backend;
+use jacana::WebBackend;
+use jacana::session::{Environment, Target};
 use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
 #[cfg(unix)]

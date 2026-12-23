@@ -1,245 +1,349 @@
-//! The session on a virtual X display, shared by the X11 and Wayland backends; written once
-//! and generated for each flavour.
+//! The session on a virtual X display, shared by the X11 and Wayland backends.
 
-#[maybe_async_cfg::maybe(
-    idents(
-        flavour(sync = "sync", async = "asynchronous"),
-        rt(sync = "rt_sync", async = "rt_async")
-    ),
-    sync(feature = "sync"),
-    async(feature = "async")
-)]
-pub(crate) mod flavour {
-    use crate::backend::artifacts::Artifacts;
-    use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
-    use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
-    use crate::backend::xvfb::{
-        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
-        Screen, XVFB_POLL_MS, XVFB_POLLS,
-    };
-    use crate::common::rt::{Child, Runtime};
-    use crate::common::traits::flavour::CaptureSession;
-    use crate::session::{
-        CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment, WaitCondition,
-    };
-    use jacana_protocol::{UiAction, UiSnapshot};
-    use std::path::{Path, PathBuf};
-    use std::process::Stdio;
-    use std::time::Instant;
+use crate::backend::artifacts::Artifacts;
+use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
+use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
+use crate::backend::xvfb::{
+    BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
+    Screen, XVFB_POLL_MS, XVFB_POLLS,
+};
+use crate::common::runtime::{Child, Runtime};
+use crate::common::traits::CaptureSession;
+use crate::session::{
+    CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment, WaitCondition,
+};
+use jacana_protocol::{UiAction, UiSnapshot};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Instant;
 
-    /// A running Xvfb display with the session's processes on it.
-    pub(crate) struct XvfbSession {
-        screen: Screen,
-        artifacts: Artifacts,
-        /// Everything started for the session, in start order; stopped in reverse.
-        processes: Vec<Child>,
-        recording: Option<Child>,
-        pointer: [i32; 2],
-        scratch: Option<PathBuf>,
-        effective_environment: Option<EffectiveEnvironment>,
-        atspi_address: Option<String>,
-        atspi_viewport: [u32; 2],
-        atspi_scale: f64,
+/// A running Xvfb display with the session's processes on it.
+pub(crate) struct XvfbSession {
+    screen: Screen,
+    artifacts: Artifacts,
+    /// Everything started for the session, in start order; stopped in reverse.
+    processes: Vec<Child>,
+    recording: Option<Child>,
+    pointer: [i32; 2],
+    scratch: Option<PathBuf>,
+    effective_environment: Option<EffectiveEnvironment>,
+    atspi_address: Option<String>,
+    atspi_viewport: [u32; 2],
+    atspi_scale: f64,
+}
+
+impl XvfbSession {
+    /// Starts Xvfb as display `display_num`, or as the first free one, sized to `viewport`;
+    /// files go under `out`.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when the output directory or Xvfb cannot be set up, or when the
+    /// display is already in use.
+    pub(crate) fn open(
+        display_num: Option<u16>,
+        viewport: [u32; 2],
+        out: &Path,
+    ) -> Result<Self, CaptureError> {
+        Runtime::create_dir_all(out)
+            .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+        let (xvfb, display) = Self::start_server(display_num, viewport)?;
+        let screen = Screen::new(display, viewport);
+        Ok(Self {
+            pointer: screen.center(),
+            screen,
+            artifacts: Artifacts::new(out),
+            processes: vec![xvfb],
+            recording: None,
+            scratch: None,
+            effective_environment: None,
+            atspi_address: None,
+            atspi_viewport: viewport,
+            atspi_scale: 1.0,
+        })
     }
 
-    impl XvfbSession {
-        /// Starts Xvfb as display `display_num`, or as the first free one, sized to `viewport`;
-        /// files go under `out`.
-        ///
-        /// # Errors
-        ///
-        /// An environment error when the output directory or Xvfb cannot be set up, or when the
-        /// display is already in use.
-        pub(crate) async fn open(
-            display_num: Option<u16>,
-            viewport: [u32; 2],
-            out: &Path,
-        ) -> Result<Self, CaptureError> {
-            Runtime::create_dir_all(out)
-                .await
-                .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
-            let (xvfb, display) = Self::start_server(display_num, viewport).await?;
-            let screen = Screen::new(display, viewport);
-            Ok(Self {
-                pointer: screen.center(),
-                screen,
-                artifacts: Artifacts::new(out),
-                processes: vec![xvfb],
-                recording: None,
-                scratch: None,
-                effective_environment: None,
-                atspi_address: None,
-                atspi_viewport: viewport,
-                atspi_scale: 1.0,
-            })
-        }
-
-        /// Starts Xvfb on the first display it can take; returns it with the display's number.
-        async fn start_server(
-            display_num: Option<u16>,
-            viewport: [u32; 2],
-        ) -> Result<(Child, u16), CaptureError> {
-            for candidate in Screen::candidates(display_num) {
-                let mut server = Runtime::spawn(Screen::server(candidate, viewport))
-                    .map_err(|e| CaptureError::environment(format!("spawn Xvfb: {e}")))?;
-                if Self::opens_display(&mut server, candidate).await? {
-                    return Ok((server, candidate));
-                }
-            }
-            Err(Screen::no_display(display_num))
-        }
-
-        /// Waits until ffmpeg has written the start of `file`, or has ended.
-        ///
-        /// It holds the first frames back for about a second while it starts, and writes no clip
-        /// at all when told to stop before that.
-        async fn wait_until_recording(ffmpeg: &mut Child, file: &Path) {
-            for _ in 0..RECORDING_POLLS {
-                if Runtime::has_content(file).await || ffmpeg.has_exited() {
-                    return;
-                }
-                Runtime::sleep(RECORDING_POLL_MS).await;
+    /// Starts Xvfb on the first display it can take; returns it with the display's number.
+    fn start_server(
+        display_num: Option<u16>,
+        viewport: [u32; 2],
+    ) -> Result<(Child, u16), CaptureError> {
+        for candidate in Screen::candidates(display_num) {
+            let mut server = Runtime::spawn(Screen::server(candidate, viewport))
+                .map_err(|e| CaptureError::environment(format!("spawn Xvfb: {e}")))?;
+            if Self::opens_display(&mut server, candidate)? {
+                return Ok((server, candidate));
             }
         }
+        Err(Screen::no_display(display_num))
+    }
 
-        /// Waits until `server` serves display `:display_num`; false when it exits instead,
-        /// because the display is taken.
-        async fn opens_display(server: &mut Child, display_num: u16) -> Result<bool, CaptureError> {
-            for _ in 0..XVFB_POLLS {
-                if server.has_exited() {
-                    return Ok(false);
-                }
-                if server
-                    .id()
-                    .is_some_and(|pid| Screen::is_served_by(display_num, pid))
-                {
-                    return Ok(true);
-                }
-                Runtime::sleep(XVFB_POLL_MS).await;
+    /// Waits until ffmpeg has written the start of `file`, or has ended.
+    ///
+    /// It holds the first frames back for about a second while it starts, and writes no clip
+    /// at all when told to stop before that.
+    fn wait_until_recording(ffmpeg: &mut Child, file: &Path) {
+        for _ in 0..RECORDING_POLLS {
+            if Runtime::has_content(file) || ffmpeg.has_exited() {
+                return;
             }
-            Err(CaptureError::environment(format!(
-                "Xvfb did not open display :{display_num} in time"
-            )))
+            Runtime::sleep(RECORDING_POLL_MS);
         }
+    }
 
-        /// The display name, such as `:93`.
-        pub(crate) fn display(&self) -> &str {
-            self.screen.display()
+    /// Waits until `server` serves display `:display_num`; false when it exits instead,
+    /// because the display is taken.
+    fn opens_display(server: &mut Child, display_num: u16) -> Result<bool, CaptureError> {
+        for _ in 0..XVFB_POLLS {
+            if server.has_exited() {
+                return Ok(false);
+            }
+            if Screen::is_served_by(display_num, server.id()) {
+                return Ok(true);
+            }
+            Runtime::sleep(XVFB_POLL_MS);
         }
+        Err(CaptureError::environment(format!(
+            "Xvfb did not open display :{display_num} in time"
+        )))
+    }
 
-        /// The directory files are written to.
-        pub(crate) fn out(&self) -> &Path {
-            self.artifacts.dir()
+    /// The display name, such as `:93`.
+    pub(crate) fn display(&self) -> &str {
+        self.screen.display()
+    }
+
+    /// The directory files are written to.
+    pub(crate) fn out(&self) -> &Path {
+        self.artifacts.dir()
+    }
+
+    /// Hands a process to the session, which stops it on finish or drop.
+    pub(crate) fn adopt(&mut self, child: Child) {
+        self.processes.push(child);
+    }
+
+    /// Records the effective runtime environment reported by this session.
+    pub(crate) fn set_effective_environment(&mut self, env: EffectiveEnvironment) {
+        self.effective_environment = Some(env);
+    }
+
+    /// Starts an isolated AT-SPI D-Bus daemon and registry in the session's scratch
+    /// directory, returning the `AT_SPI_BUS_ADDRESS` to pass to the target app.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when `dbus-daemon`, `accessibility.conf`, or
+    /// `at-spi2-registryd` cannot be started.
+    pub(crate) fn start_atspi(&mut self, scale: f64) -> Result<String, CaptureError> {
+        let config = AtspiBus::config_path().ok_or_else(|| {
+            CaptureError::environment("AT-SPI accessibility.conf not found on this system")
+        })?;
+        let registryd = AtspiBus::registryd_path().ok_or_else(|| {
+            CaptureError::environment("at-spi2-registryd not found on this system")
+        })?;
+        let scratch = self.scratch()?;
+        let address = AtspiBus::address(&scratch);
+        let daemon = Runtime::spawn(AtspiBus::daemon(config, &address))
+            .map_err(|e| CaptureError::environment(format!("spawn AT-SPI dbus-daemon: {e}")))?;
+        self.adopt(daemon);
+        Runtime::sleep(ATSPI_BUS_SETTLE_MS);
+        let registry = Runtime::spawn(AtspiBus::registryd(registryd, &address))
+            .map_err(|e| CaptureError::environment(format!("spawn at-spi2-registryd: {e}")))?;
+        self.adopt(registry);
+        Runtime::sleep(ATSPI_BUS_SETTLE_MS);
+        self.atspi_address = Some(address.clone());
+        self.atspi_scale = scale;
+        Ok(address)
+    }
+
+    /// A private scratch directory (mode 0700), removed when the session ends.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when it cannot be created.
+    pub(crate) fn scratch(&mut self) -> Result<PathBuf, CaptureError> {
+        if let Some(dir) = &self.scratch {
+            return Ok(dir.clone());
         }
+        let dir = std::env::temp_dir().join(format!(
+            "jacana-session-{}-{}",
+            std::process::id(),
+            self.screen.display().trim_start_matches(':')
+        ));
+        let _ = Runtime::remove_dir_all(&dir);
+        Runtime::create_dir_all(&dir)
+            .map_err(|e| CaptureError::environment(format!("create {}: {e}", dir.display())))?;
+        let _ = Runtime::set_private(&dir);
+        self.scratch = Some(dir.clone());
+        Ok(dir)
+    }
 
-        /// Hands a process to the session, which stops it on finish or drop.
-        pub(crate) fn adopt(&mut self, child: Child) {
-            self.processes.push(child);
+    /// Moves the pointer to `at`, then presses `button` `repeats` times (0 = only move).
+    fn pointer_input(
+        &mut self,
+        at: [i32; 2],
+        button: u8,
+        repeats: u32,
+    ) -> Result<(), CaptureError> {
+        let status = Runtime::status(self.screen.pointer(at, button, repeats))
+            .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
+        if !status.success() {
+            return Err(Screen::pointer_failed(status));
         }
+        self.pointer = at;
+        Ok(())
+    }
 
-        /// Records the effective runtime environment reported by this session.
-        pub(crate) fn set_effective_environment(&mut self, env: EffectiveEnvironment) {
-            self.effective_environment = Some(env);
+    fn drag_pointer(
+        &mut self,
+        from: [i32; 2],
+        to: [i32; 2],
+        steps: u32,
+    ) -> Result<(), CaptureError> {
+        let status = Runtime::status(self.screen.drag(from, to, steps))
+            .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
+        if !status.success() {
+            return Err(Screen::pointer_failed(status));
         }
+        self.pointer = to;
+        Ok(())
+    }
 
-        /// Starts an isolated AT-SPI D-Bus daemon and registry in the session's scratch
-        /// directory, returning the `AT_SPI_BUS_ADDRESS` to pass to the target app.
-        ///
-        /// # Errors
-        ///
-        /// An environment error when `dbus-daemon`, `accessibility.conf`, or
-        /// `at-spi2-registryd` cannot be started.
-        pub(crate) async fn start_atspi(&mut self, scale: f64) -> Result<String, CaptureError> {
-            let config = AtspiBus::config_path().ok_or_else(|| {
-                CaptureError::environment("AT-SPI accessibility.conf not found on this system")
+    fn resolve_atspi_center(&self, target_id: &str) -> Result<Option<[i32; 2]>, CaptureError> {
+        let Some(ref address) = self.atspi_address else {
+            return Ok(None);
+        };
+        let dump = Runtime::output(AtspiBus::snapshot(
+            address,
+            self.atspi_viewport,
+            self.atspi_scale,
+        ))
+        .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
+        if !dump.status.success() {
+            return Err(CaptureError::target(format!(
+                "AT-SPI snapshot failed ({}): {}",
+                dump.status,
+                String::from_utf8_lossy(&dump.stderr).trim()
+            )));
+        }
+        let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout)
+            .map_err(|e| CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}")))?;
+        let tree = AtspiTree::finish(parsed);
+        let node = tree
+            .find_by_id(target_id)
+            .or_else(|| tree.find_by_label(target_id))
+            .ok_or_else(|| {
+                CaptureError::target(format!("target '{target_id}' not found in AT-SPI tree"))
             })?;
-            let registryd = AtspiBus::registryd_path().ok_or_else(|| {
-                CaptureError::environment("at-spi2-registryd not found on this system")
-            })?;
-            let scratch = self.scratch().await?;
-            let address = AtspiBus::address(&scratch);
-            let daemon = Runtime::spawn(AtspiBus::daemon(config, &address))
-                .map_err(|e| CaptureError::environment(format!("spawn AT-SPI dbus-daemon: {e}")))?;
-            self.adopt(daemon);
-            Runtime::sleep(ATSPI_BUS_SETTLE_MS).await;
-            let registry = Runtime::spawn(AtspiBus::registryd(registryd, &address))
-                .map_err(|e| CaptureError::environment(format!("spawn at-spi2-registryd: {e}")))?;
-            self.adopt(registry);
-            Runtime::sleep(ATSPI_BUS_SETTLE_MS).await;
-            self.atspi_address = Some(address.clone());
-            self.atspi_scale = scale;
-            Ok(address)
-        }
+        let [x, y, w, h] = node
+            .bounds
+            .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
+        Ok(Some([
+            i32::try_from(x + w / 2).unwrap_or(0),
+            i32::try_from(y + h / 2).unwrap_or(0),
+        ]))
+    }
 
-        /// A private scratch directory (mode 0700), removed when the session ends.
-        ///
-        /// # Errors
-        ///
-        /// An environment error when it cannot be created.
-        pub(crate) async fn scratch(&mut self) -> Result<PathBuf, CaptureError> {
-            if let Some(dir) = &self.scratch {
-                return Ok(dir.clone());
+    /// Stops everything the session started, the last started first.
+    fn shutdown(&mut self) {
+        if let Some(mut recording) = self.recording.take() {
+            recording.kill();
+        }
+        while let Some(mut child) = self.processes.pop() {
+            child.kill();
+        }
+        if let Some(dir) = self.scratch.take() {
+            let _ = Runtime::remove_dir_all(&dir);
+        }
+    }
+}
+
+impl Drop for XvfbSession {
+    /// Children stop when dropped, the last started first; the scratch directory
+    /// needs a blocking removal, which only matters when the session was dropped
+    /// without `finish`.
+    fn drop(&mut self) {
+        drop(self.recording.take());
+        while let Some(child) = self.processes.pop() {
+            drop(child);
+        }
+        if let Some(dir) = self.scratch.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl CaptureSession for XvfbSession {
+    fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
+        match action {
+            UiAction::Click { target_id } => {
+                if let Some(at) = self.resolve_atspi_center(target_id)? {
+                    return self.pointer_input(at, BUTTON_LEFT, 1);
+                }
             }
-            let dir = std::env::temp_dir().join(format!(
-                "jacana-session-{}-{}",
-                std::process::id(),
-                self.screen.display().trim_start_matches(':')
-            ));
-            let _ = Runtime::remove_dir_all(&dir).await;
-            Runtime::create_dir_all(&dir)
-                .await
-                .map_err(|e| CaptureError::environment(format!("create {}: {e}", dir.display())))?;
-            let _ = Runtime::set_private(&dir).await;
-            self.scratch = Some(dir.clone());
-            Ok(dir)
-        }
-
-        /// Moves the pointer to `at`, then presses `button` `repeats` times (0 = only move).
-        async fn pointer_input(
-            &mut self,
-            at: [i32; 2],
-            button: u8,
-            repeats: u32,
-        ) -> Result<(), CaptureError> {
-            let status = Runtime::status(self.screen.pointer(at, button, repeats))
-                .await
-                .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
-            if !status.success() {
-                return Err(Screen::pointer_failed(status));
+            UiAction::DoubleClick { target_id } => {
+                if let Some(at) = self.resolve_atspi_center(target_id)? {
+                    return self.pointer_input(at, BUTTON_LEFT, 2);
+                }
             }
-            self.pointer = at;
-            Ok(())
-        }
-
-        async fn drag_pointer(
-            &mut self,
-            from: [i32; 2],
-            to: [i32; 2],
-            steps: u32,
-        ) -> Result<(), CaptureError> {
-            let status = Runtime::status(self.screen.drag(from, to, steps))
-                .await
-                .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
-            if !status.success() {
-                return Err(Screen::pointer_failed(status));
+            UiAction::RightClick { target_id } => {
+                if let Some(at) = self.resolve_atspi_center(target_id)? {
+                    return self.pointer_input(at, BUTTON_RIGHT, 1);
+                }
             }
-            self.pointer = to;
-            Ok(())
+            UiAction::Hover { target_id } => {
+                if let Some(at) = self.resolve_atspi_center(target_id)? {
+                    return self.pointer_input(at, 0, 0);
+                }
+            }
+            _ => {}
         }
+        for step in Screen::moves(action, self.pointer)? {
+            match step {
+                PointerMove::Input {
+                    at,
+                    button,
+                    repeats,
+                } => self.pointer_input(at, button, repeats)?,
+                PointerMove::Drag { from, to, steps } => {
+                    self.drag_pointer(from, to, steps)?;
+                }
+                PointerMove::Pause { ms } => Runtime::sleep(ms),
+            }
+        }
+        Ok(())
+    }
 
-        async fn resolve_atspi_center(
-            &self,
-            target_id: &str,
-        ) -> Result<Option<[i32; 2]>, CaptureError> {
-            let Some(ref address) = self.atspi_address else {
-                return Ok(None);
-            };
+    fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
+        Runtime::sleep(Screen::wait_ms(condition)?);
+        Ok(())
+    }
+
+    fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
+        let shot_start = Instant::now();
+        let png = self.artifacts.png(id)?;
+        let mut command = self.screen.grab(false);
+        command.args(["-frames:v", "1"]).arg(&png);
+        let output = Runtime::output(command)
+            .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
+        if !output.status.success() {
+            return Err(CaptureError::environment(format!(
+                "ffmpeg screenshot exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        let shot_done = Instant::now();
+        let screenshot_ms =
+            u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
+        let (snapshot, tree_ms, tree_skew_ms) = if let Some(ref address) = self.atspi_address {
+            let tree_start = Instant::now();
             let dump = Runtime::output(AtspiBus::snapshot(
                 address,
                 self.atspi_viewport,
                 self.atspi_scale,
             ))
-            .await
             .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
             if !dump.status.success() {
                 return Err(CaptureError::target(format!(
@@ -251,214 +355,82 @@ pub(crate) mod flavour {
             let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
                 CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
             })?;
-            let tree = AtspiTree::finish(parsed);
-            let node = tree
-                .find_by_id(target_id)
-                .or_else(|| tree.find_by_label(target_id))
-                .ok_or_else(|| {
-                    CaptureError::target(format!("target '{target_id}' not found in AT-SPI tree"))
-                })?;
-            let [x, y, w, h] = node
-                .bounds
-                .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
-            Ok(Some([
-                i32::try_from(x + w / 2).unwrap_or(0),
-                i32::try_from(y + h / 2).unwrap_or(0),
-            ]))
-        }
-
-        /// Stops everything the session started, the last started first.
-        async fn shutdown(&mut self) {
-            if let Some(mut recording) = self.recording.take() {
-                recording.kill().await;
-            }
-            while let Some(mut child) = self.processes.pop() {
-                child.kill().await;
-            }
-            if let Some(dir) = self.scratch.take() {
-                let _ = Runtime::remove_dir_all(&dir).await;
-            }
-        }
+            let tree_done = Instant::now();
+            let elapsed =
+                u64::try_from(tree_done.duration_since(tree_start).as_millis()).unwrap_or(u64::MAX);
+            let skew =
+                u64::try_from(tree_done.duration_since(shot_done).as_millis()).unwrap_or(u64::MAX);
+            (Some(AtspiTree::finish(parsed)), Some(elapsed), Some(skew))
+        } else {
+            (None, None, None)
+        };
+        Ok(Checkpoint {
+            id: id.to_owned(),
+            png,
+            snapshot,
+            som_png: None,
+            som_marks: None,
+            timing: Some(CaptureTiming {
+                screenshot_ms,
+                tree_ms,
+                tree_skew_ms,
+            }),
+        })
     }
 
-    impl Drop for XvfbSession {
-        /// Children stop when dropped, the last started first; the scratch directory
-        /// needs a blocking removal, which only matters when the session was dropped
-        /// without `finish`.
-        fn drop(&mut self) {
-            drop(self.recording.take());
-            while let Some(child) = self.processes.pop() {
-                drop(child);
-            }
-            if let Some(dir) = self.scratch.take() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
+    fn start_recording(&mut self) -> Result<(), CaptureError> {
+        if self.recording.is_some() {
+            return Err(CaptureError::environment(RECORDING_RUNNING));
         }
+        // What an earlier recording left would pass for this one having started.
+        let _ = Runtime::remove_file(&self.artifacts.file(RECORDING_FILE));
+        let mut command = self.screen.grab(true);
+        command
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(["-movflags", "+faststart"])
+            .arg(self.artifacts.file(RECORDING_FILE))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        let child = Runtime::spawn(command)
+            .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
+        self.recording = Some(child);
+        Ok(())
     }
 
-    #[cfg_attr(feature = "async", async_trait::async_trait)]
-    impl CaptureSession for XvfbSession {
-        async fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-            match action {
-                UiAction::Click { target_id } => {
-                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
-                        return self.pointer_input(at, BUTTON_LEFT, 1).await;
-                    }
-                }
-                UiAction::DoubleClick { target_id } => {
-                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
-                        return self.pointer_input(at, BUTTON_LEFT, 2).await;
-                    }
-                }
-                UiAction::RightClick { target_id } => {
-                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
-                        return self.pointer_input(at, BUTTON_RIGHT, 1).await;
-                    }
-                }
-                UiAction::Hover { target_id } => {
-                    if let Some(at) = self.resolve_atspi_center(target_id).await? {
-                        return self.pointer_input(at, 0, 0).await;
-                    }
-                }
-                _ => {}
-            }
-            for step in Screen::moves(action, self.pointer)? {
-                match step {
-                    PointerMove::Input {
-                        at,
-                        button,
-                        repeats,
-                    } => self.pointer_input(at, button, repeats).await?,
-                    PointerMove::Drag { from, to, steps } => {
-                        self.drag_pointer(from, to, steps).await?;
-                    }
-                    PointerMove::Pause { ms } => Runtime::sleep(ms).await,
-                }
-            }
-            Ok(())
+    fn stop_recording(&mut self, id: &str) -> Result<Clip, CaptureError> {
+        let mp4 = self.artifacts.mp4(id)?;
+        let mut child = self
+            .recording
+            .take()
+            .ok_or_else(|| CaptureError::environment(NO_RECORDING))?;
+        Self::wait_until_recording(&mut child, &self.artifacts.file(RECORDING_FILE));
+        // `q` on stdin makes ffmpeg finish the file properly.
+        let _ = child.write(b"q");
+        child.close_stdin();
+        let status = child
+            .wait()
+            .map_err(|e| CaptureError::environment(format!("wait for ffmpeg: {e}")))?;
+        if !status.success() {
+            return Err(CaptureError::environment(format!(
+                "ffmpeg recording exited with {status}"
+            )));
         }
+        Runtime::rename(&self.artifacts.file(RECORDING_FILE), &mp4)
+            .map_err(|e| CaptureError::environment(format!("save the clip: {e}")))?;
+        Ok(Clip {
+            id: id.to_owned(),
+            mp4,
+            telemetry: None,
+        })
+    }
 
-        async fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
-            Runtime::sleep(Screen::wait_ms(condition)?).await;
-            Ok(())
-        }
+    fn effective_environment(&self) -> Option<EffectiveEnvironment> {
+        self.effective_environment.clone()
+    }
 
-        async fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
-            let shot_start = Instant::now();
-            let png = self.artifacts.png(id)?;
-            let mut command = self.screen.grab(false);
-            command.args(["-frames:v", "1"]).arg(&png);
-            let output = Runtime::output(command)
-                .await
-                .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
-            if !output.status.success() {
-                return Err(CaptureError::environment(format!(
-                    "ffmpeg screenshot exited with {}: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )));
-            }
-            let shot_done = Instant::now();
-            let screenshot_ms =
-                u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
-            let (snapshot, tree_ms, tree_skew_ms) = if let Some(ref address) = self.atspi_address {
-                let tree_start = Instant::now();
-                let dump = Runtime::output(AtspiBus::snapshot(
-                    address,
-                    self.atspi_viewport,
-                    self.atspi_scale,
-                ))
-                .await
-                .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
-                if !dump.status.success() {
-                    return Err(CaptureError::target(format!(
-                        "AT-SPI snapshot failed ({}): {}",
-                        dump.status,
-                        String::from_utf8_lossy(&dump.stderr).trim()
-                    )));
-                }
-                let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
-                    CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
-                })?;
-                let tree_done = Instant::now();
-                let elapsed = u64::try_from(tree_done.duration_since(tree_start).as_millis())
-                    .unwrap_or(u64::MAX);
-                let skew = u64::try_from(tree_done.duration_since(shot_done).as_millis())
-                    .unwrap_or(u64::MAX);
-                (Some(AtspiTree::finish(parsed)), Some(elapsed), Some(skew))
-            } else {
-                (None, None, None)
-            };
-            Ok(Checkpoint {
-                id: id.to_owned(),
-                png,
-                snapshot,
-                som_png: None,
-                som_marks: None,
-                timing: Some(CaptureTiming {
-                    screenshot_ms,
-                    tree_ms,
-                    tree_skew_ms,
-                }),
-            })
-        }
-
-        async fn start_recording(&mut self) -> Result<(), CaptureError> {
-            if self.recording.is_some() {
-                return Err(CaptureError::environment(RECORDING_RUNNING));
-            }
-            // What an earlier recording left would pass for this one having started.
-            let _ = Runtime::remove_file(&self.artifacts.file(RECORDING_FILE)).await;
-            let mut command = self.screen.grab(true);
-            command
-                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
-                .args(["-movflags", "+faststart"])
-                .arg(self.artifacts.file(RECORDING_FILE))
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit());
-            let child = Runtime::spawn(command)
-                .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
-            self.recording = Some(child);
-            Ok(())
-        }
-
-        async fn stop_recording(&mut self, id: &str) -> Result<Clip, CaptureError> {
-            let mp4 = self.artifacts.mp4(id)?;
-            let mut child = self
-                .recording
-                .take()
-                .ok_or_else(|| CaptureError::environment(NO_RECORDING))?;
-            Self::wait_until_recording(&mut child, &self.artifacts.file(RECORDING_FILE)).await;
-            // `q` on stdin makes ffmpeg finish the file properly.
-            let _ = child.write(b"q").await;
-            child.close_stdin();
-            let status = child
-                .wait()
-                .await
-                .map_err(|e| CaptureError::environment(format!("wait for ffmpeg: {e}")))?;
-            if !status.success() {
-                return Err(CaptureError::environment(format!(
-                    "ffmpeg recording exited with {status}"
-                )));
-            }
-            Runtime::rename(&self.artifacts.file(RECORDING_FILE), &mp4)
-                .await
-                .map_err(|e| CaptureError::environment(format!("save the clip: {e}")))?;
-            Ok(Clip {
-                id: id.to_owned(),
-                mp4,
-                telemetry: None,
-            })
-        }
-
-        fn effective_environment(&self) -> Option<EffectiveEnvironment> {
-            self.effective_environment.clone()
-        }
-
-        async fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {
-            self.shutdown().await;
-            Ok(())
-        }
+    fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {
+        self.shutdown();
+        Ok(())
     }
 }

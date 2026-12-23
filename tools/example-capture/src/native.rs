@@ -1,7 +1,7 @@
 //! Capture a built native workspace using Xvfb and `FFmpeg`.
 use crate::media::Walkthrough;
+use jacana::LinuxX11Backend;
 use jacana::session::{Environment, Target};
-use jacana::sync::LinuxX11Backend;
 
 const VIEWPORT: [u32; 2] = [1024, 768];
 const WARMUP_MS: u64 = 2500;

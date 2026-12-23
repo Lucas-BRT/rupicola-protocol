@@ -6,10 +6,8 @@
 //!     cargo run -p jacana --example capture_a_page
 //! ```
 
-use jacana::asynchronous::{
-    CaptureBackend as _, WebBackend, WebDiscovery as _, annotate_png, mp4_to_gif, run_plan,
-};
 use jacana::session::{CaptureError, Environment, Plan, Step, Target, WaitCondition};
+use jacana::{CaptureBackend as _, WebBackend, annotate_png, mp4_to_gif, run_plan};
 use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
 
@@ -23,10 +21,9 @@ const CLIP_MS: u64 = 500;
 /// Widest GIF, in pixels.
 const GIF_WIDTH: u32 = 320;
 
-#[tokio::main]
-async fn main() -> Result<(), CaptureError> {
+fn main() -> Result<(), CaptureError> {
     // The web backend needs Node.js and a Playwright module.
-    let Some(backend) = WebBackend::discover("chromium").await else {
+    let Some(backend) = WebBackend::discover("chromium") else {
         eprintln!("Playwright not found: set JACANA_PLAYWRIGHT_DIR to its module directory");
         return Ok(());
     };
@@ -72,7 +69,7 @@ async fn main() -> Result<(), CaptureError> {
         backend.id(),
         serde_json::to_string(&backend.capabilities()).unwrap_or_default()
     );
-    let bundle = run_plan(&backend, &plan, Path::new(OUT)).await?;
+    let bundle = run_plan(&backend, &plan, Path::new(OUT))?;
     for checkpoint in &bundle.checkpoints {
         println!("checkpoint {}: {}", checkpoint.id, checkpoint.png.display());
     }
@@ -96,12 +93,9 @@ async fn main() -> Result<(), CaptureError> {
     };
     let annotated = Path::new(OUT).join("before-annotated.png");
     annotate_png(&bundle.checkpoints[0].png, &annotated, &[button], 1.0)
-        .await
         .map_err(CaptureError::environment)?;
     let gif = Path::new(OUT).join("click.gif");
-    mp4_to_gif(&bundle.clips[0].mp4, &gif, GIF_WIDTH)
-        .await
-        .map_err(CaptureError::environment)?;
+    mp4_to_gif(&bundle.clips[0].mp4, &gif, GIF_WIDTH).map_err(CaptureError::environment)?;
     println!("annotated: {}\ngif: {}", annotated.display(), gif.display());
     Ok(())
 }

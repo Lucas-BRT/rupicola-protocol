@@ -1,10 +1,10 @@
-//! What a capture is, whichever way it runs: the declarative [`Plan`], the [`Environment`]
+//! What a capture is: the declarative [`Plan`], the [`Environment`]
 //! and [`Target`] it describes, and the [`Bundle`] of files it produces.
 //!
 //! A backend starts a session for a target once; the session then performs actions,
 //! waits, takes screenshots and records clips for as long as the plan needs, so the target
-//! launches once however many checkpoints are taken. The traits that run a plan live in
-//! [`crate::sync`] (blocking).
+//! launches once however many checkpoints are taken. [`crate::run_plan`] runs a
+//! plan.
 
 use jacana_protocol::{SomIndex, UiSnapshot};
 use serde::{Deserialize, Serialize};
@@ -224,7 +224,8 @@ pub struct CaptureTiming {
 }
 
 impl CaptureTiming {
-    /// Returns a warning if `tree_skew_ms` exceeded [`HIGH_TREE_SKEW_WARNING_MS`].
+    /// Returns a warning if `tree_skew_ms` is so high that the tree may not match the
+    /// screenshot.
     #[must_use]
     pub fn high_skew_warning(&self, checkpoint_id: &str) -> Option<String> {
         let skew = self.tree_skew_ms?;

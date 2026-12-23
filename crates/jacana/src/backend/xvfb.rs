@@ -1,7 +1,6 @@
 //! A virtual X display shared by the X11 and Wayland session backends: the commands that
 //! grab frames with `ffmpeg` and inject pointer input with `XTest`, and the logic that
-//! turns a UI action into pointer inputs. Running them is up to [`crate::sync`] or
-//! [`crate::asynchronous`].
+//! turns a UI action into pointer inputs. The session in `common` runs them.
 
 use super::messages::NO_UI_TREE_WAIT;
 use crate::session::{CaptureError, WaitCondition};

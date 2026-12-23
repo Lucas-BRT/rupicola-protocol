@@ -1,7 +1,7 @@
 //! The Chromium CDP backend as a session (without Playwright).
 
 use jacana::{
-    asynchronous::{CdpBackend, CdpDiscovery as _, run_plan},
+    CdpBackend, run_plan,
     session::{Environment, NetworkPolicy, Plan, Step, Target, UiTreeMode, WaitCondition},
 };
 use jacana_protocol::{CoordinateSpace, UiAction};
@@ -109,8 +109,8 @@ fn deps_required() -> bool {
 
 /// The browser to test with; `None` skips the test when none is installed, unless
 /// `JACANA_REQUIRE_BROWSER` or `JACANA_REQUIRE_DEPS` is set.
-async fn browser() -> Option<CdpBackend> {
-    let backend = CdpBackend::discover().await;
+fn browser() -> Option<CdpBackend> {
+    let backend = CdpBackend::discover();
     assert!(
         backend.is_some() || !browser_required(),
         "no Chromium-family browser found, and JACANA_REQUIRE_BROWSER is set"
@@ -176,9 +176,9 @@ fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread
     (format!("http://127.0.0.1:{port}/"), handle)
 }
 
-#[tokio::test]
-async fn cdp_click_activates_delegated_and_normal_navigation_links() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_click_activates_delegated_and_normal_navigation_links() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -229,14 +229,14 @@ async fn cdp_click_activates_delegated_and_normal_navigation_links() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     assert_eq!(bundle.checkpoints.len(), 1);
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_settles_cross_document_view_transition_before_next_click() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_settles_cross_document_view_transition_before_next_click() {
+    let Some(backend) = browser() else {
         return;
     };
     let (url, _srv) = serve_pages(vec![
@@ -275,12 +275,12 @@ async fn cdp_settles_cross_document_view_transition_before_next_click() {
         ],
         allow_degraded: false,
     };
-    run_plan(&backend, &plan, &out).await.unwrap();
+    run_plan(&backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
+#[test]
+fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
     let (Ok(panel_url), Ok(handle), Ok(password)) = (
         std::env::var("RUPICOLA_PANEL_URL"),
         std::env::var("RUPICOLA_DEMO_HANDLE"),
@@ -288,7 +288,7 @@ async fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
     ) else {
         return;
     };
-    let Some(backend) = browser().await else {
+    let Some(backend) = browser() else {
         return;
     };
     let out = std::env::temp_dir().join("jacana-cdp-panel-navigation-test");
@@ -370,13 +370,13 @@ async fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).await.unwrap();
+    run_plan(&backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_supports_actions_wait_and_full_page_without_playwright() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_supports_actions_wait_and_full_page_without_playwright() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -424,7 +424,7 @@ async fn cdp_supports_actions_wait_and_full_page_without_playwright() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     assert_eq!(bundle.checkpoints.len(), 1);
     let cp = &bundle.checkpoints[0];
     assert!(
@@ -443,9 +443,9 @@ async fn cdp_supports_actions_wait_and_full_page_without_playwright() {
 /// At most one in this many raw frames may be dropped by the recording throttle.
 const MAX_JITTER_DROP_DIVISOR: usize = 10;
 
-#[tokio::test]
-async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
+    let Some(backend) = browser() else {
         return;
     };
     if !require_tool("ffprobe") {
@@ -490,7 +490,7 @@ async fn cdp_records_compositor_frames_at_the_requested_interval_during_actions(
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     let clip = &bundle.clips[0];
     let probe = Command::new("ffprobe")
         .args([
@@ -570,9 +570,9 @@ const ANIMATED_THEN_READY_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
-#[tokio::test]
-async fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
+    let Some(backend) = browser() else {
         return;
     };
     if !require_tool("ffmpeg") {
@@ -609,7 +609,7 @@ async fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     let telemetry = bundle.clips[0]
         .telemetry
         .as_ref()
@@ -666,9 +666,9 @@ fn expect_text(text: &str) -> Step {
     }
 }
 
-#[tokio::test]
-async fn cdp_key_presses_type_move_focus_and_submit() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_key_presses_type_move_focus_and_submit() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -707,15 +707,13 @@ async fn cdp_key_presses_type_move_focus_and_submit() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out)
-        .await
-        .expect("typing, Tab and Enter should each have their effect");
+    run_plan(&backend, &plan, &out).expect("typing, Tab and Enter should each have their effect");
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_warns_when_idle_page_falls_below_requested_fps() {
+    let Some(backend) = browser() else {
         return;
     };
     if !require_tool("ffprobe") {
@@ -755,7 +753,7 @@ async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     let clip = &bundle.clips[0];
     let telemetry = clip
         .telemetry
@@ -776,9 +774,9 @@ async fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
+    let Some(backend) = browser() else {
         return;
     };
     if !require_tool("ffprobe") {
@@ -817,7 +815,7 @@ async fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     let probe = Command::new("ffprobe")
         .args([
             "-v",
@@ -851,9 +849,9 @@ async fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_records_video_clip_without_playwright() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_records_video_clip_without_playwright() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -894,7 +892,7 @@ async fn cdp_records_video_clip_without_playwright() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     assert_eq!(bundle.clips.len(), 1);
     let clip = &bundle.clips[0];
     assert_eq!(clip.id, "toggle-transition");
@@ -906,9 +904,9 @@ async fn cdp_records_video_clip_without_playwright() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -943,7 +941,7 @@ async fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).await.unwrap();
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
     let effective = bundle
         .effective_environment
         .as_ref()
@@ -965,9 +963,9 @@ async fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -1017,13 +1015,13 @@ async fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_ins
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).await.unwrap();
+    run_plan(&backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[tokio::test]
-async fn cdp_applies_environment_zoom_and_timezone_overrides() {
-    let Some(backend) = browser().await else {
+#[test]
+fn cdp_applies_environment_zoom_and_timezone_overrides() {
+    let Some(backend) = browser() else {
         return;
     };
 
@@ -1068,6 +1066,6 @@ async fn cdp_applies_environment_zoom_and_timezone_overrides() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).await.unwrap();
+    run_plan(&backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }

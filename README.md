@@ -15,18 +15,14 @@ This walks through capturing a small page with `jacana`: describe the capture as
 ```toml
 [dependencies]
 jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop" }
-jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop", features = ["async", "ffmpeg"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop", features = ["ffmpeg"] }
 ```
 
-`jacana` has no default features: you pick how captures run, and a build with neither feature fails with a message that says so.
+Calls block until they are done. From an async runtime, run them on a thread that may block:
 
-| Feature | Module | How it runs |
-| :--- | :--- | :--- |
-| `async` | `jacana::asynchronous` | Processes and files on tokio; needs a tokio runtime. |
-| `sync` | `jacana::sync` | Blocks the calling thread on its processes. |
-
-Both modules have the same names (`run_plan`, `CaptureBackend`, the backends, `annotate_png`, ...) and the same behaviour, and both features can be on at once. The rest of this guide uses `async`; with `sync`, import from `jacana::sync` and drop every `.await`.
+```rust
+let bundle = tokio::task::spawn_blocking(move || run_plan(&backend, &plan, &out)).await??;
+```
 
 Clips, annotations, GIFs and the Linux X11 and Wayland backends need `ffmpeg`. Pick where it comes from:
 
@@ -113,18 +109,17 @@ A plan is plain data, so it can also be written as JSON and read with `serde_jso
 ### 4. Run it
 
 ```rust
-use jacana::asynchronous::{CaptureBackend as _, WebBackend, WebDiscovery as _, run_plan};
+use jacana::{WebBackend, run_plan};
 use std::path::Path;
 
-#[tokio::main]
-async fn main() -> Result<(), jacana::session::CaptureError> {
+fn main() -> Result<(), jacana::session::CaptureError> {
     // Finds Node.js and the Playwright module named by JACANA_PLAYWRIGHT_DIR.
-    let Some(backend) = WebBackend::discover("chromium").await else {
+    let Some(backend) = WebBackend::discover("chromium") else {
         eprintln!("Playwright not found");
         return Ok(());
     };
 
-    let bundle = run_plan(&backend, &plan, Path::new("target/capture-a-page")).await?;
+    let bundle = run_plan(&backend, &plan, Path::new("target/capture-a-page"))?;
     for checkpoint in &bundle.checkpoints {
         println!("checkpoint {}: {}", checkpoint.id, checkpoint.png.display());
     }
@@ -156,7 +151,7 @@ Before anything starts, `run_plan` compares what the plan asks for with what the
 Swap the backend and keep the plan's shape. A desktop backend takes an executable as the target and, having no UI tree, reaches things by screen coordinates:
 
 ```rust
-use jacana::asynchronous::LinuxX11Backend;
+use jacana::LinuxX11Backend;
 use jacana::session::{Environment, Plan, Step, Target};
 use jacana_protocol::UiAction;
 
@@ -180,7 +175,7 @@ Each backend's `capabilities()` says what it can do; the [table below](#capture-
 What a bundle holds can be annotated and turned into a GIF afterwards (both need the `ffmpeg` or `ffmpeg-vendored` feature, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
 
 ```rust
-use jacana::asynchronous::{annotate_png, mp4_to_gif};
+use jacana::{annotate_png, mp4_to_gif};
 use jacana::session::CaptureError;
 use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect};
 
@@ -193,10 +188,8 @@ let button = AnnotationBox {
     keyframes: Vec::new(),
 };
 annotate_png(&bundle.checkpoints[0].png, Path::new("before-annotated.png"), &[button], 1.0)
-    .await
     .map_err(CaptureError::environment)?;
 mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
-    .await
     .map_err(CaptureError::environment)?;
 ```
 
@@ -207,7 +200,7 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 | Crate | Path | Purpose |
 | :--- | :--- | :--- |
 | **`jacana-protocol`** | [`crates/jacana-protocol`](crates/jacana-protocol) | Zero-bloat wire types (`UiSnapshot`, `WidgetNode`, `UiAction`, `AnnotationBox` with `AnnotationStyle`, `AnnotationShape`, `TimeRange` & `keyframes`), NDJSON codec, and Unix domain socket client/server. |
-| **`jacana`** | [`crates/jacana`](crates/jacana) | The capture plan and session contract, headless capture backends (blocking and async), PNG/MP4 visual annotation engine (`ffmpeg drawbox`), and inline GIF generator. |
+| **`jacana`** | [`crates/jacana`](crates/jacana) | The capture plan and session contract, headless capture backends, PNG/MP4 visual annotation engine (`ffmpeg drawbox`), and inline GIF generator. |
 
 ## Capture Backends (`jacana`)
 
@@ -230,7 +223,7 @@ Until the next release, pin a commit of `develop` in your `Cargo.toml`:
 [dependencies]
 jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>" }
 # Optional: include the capture engine
-jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>", features = ["async", "ffmpeg"] }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>", features = ["ffmpeg"] }
 ```
 
 The `v0.3.0` tag and older ones hold the crates under their former names, `rupicola-protocol` and `rupicola-capture`.
@@ -246,11 +239,11 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
   | `RUPICOLA_CHROMIUM_BIN`, `RUPICOLA_PLAYWRIGHT_DIR` | `JACANA_CHROMIUM_BIN`, `JACANA_PLAYWRIGHT_DIR` |
 
   The old environment variables are no longer read. The wire format is unchanged by the rename.
-- Choose how captures run: enable the `sync` or the `async` feature of `jacana` (there is no default, and a build with neither fails).
 - Clips, annotations, GIFs, `LinuxX11Backend` and `LinuxWaylandBackend` now need the `ffmpeg` feature, which runs the installed `ffmpeg` as before, or `ffmpeg-vendored`, which brings one.
-- Everything that runs a capture moved under the module of the feature you chose: `jacana::sync::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}` or `jacana::asynchronous::{...}`. The shared types stay in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
+- What runs a capture is at the root of the crate: `jacana::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}`. The shared types are in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
+- Coming from an unreleased commit with the `sync` and `async` features: both are gone, with the `jacana::sync` and `jacana::asynchronous` modules and the `WebDiscovery` and `CdpDiscovery` traits. Import from the root, drop every `.await`, and call `run_plan` and `probe_environment` inside `tokio::task::spawn_blocking` in async code. A blocking call is not cancelled by dropping its task.
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
-- `WebBackend::discover` and `CdpBackend::discover` are provided by the `WebDiscovery` and `CdpDiscovery` traits of the module you chose, and are `async` in `asynchronous`. `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
+- `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
 - `display_num` of `LinuxX11Backend` and `LinuxWaylandBackend` is an `Option<u16>`: unset, the default, takes the first free display. A display already in use is now an error; before, the session silently captured and clicked on whatever was running there.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 

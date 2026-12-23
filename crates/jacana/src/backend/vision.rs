@@ -13,8 +13,7 @@ const VISION_APP_ID: &str = "vision-detector";
 const VISION_ROOT_ID: &str = "vision-root";
 const VISION_ROOT_ROLE: &str = "window";
 
-/// External command-based [`crate::sync::VisionDetector`] /
-/// [`crate::asynchronous::VisionDetector`].
+/// External command-based [`crate::VisionDetector`].
 ///
 /// Invokes `program` with `args` followed by `<png_path> <viewport_w> <viewport_h> <scale>`.
 /// Stdout may be either a full [`UiSnapshot`] JSON object or a JSON array of

@@ -215,242 +215,220 @@ fn try_parse_frame(buf: &[u8]) -> std::io::Result<Option<ParsedFrame>> {
     }))
 }
 
-#[maybe_async_cfg::maybe(
-    idents(
-        flavour(sync = "sync", async = "asynchronous"),
-        rt(sync = "rt_sync", async = "rt_async")
-    ),
-    sync(feature = "sync"),
-    async(feature = "async")
-)]
-pub(crate) mod flavour {
-    use super::{
-        ACTIVE_PORT_POLL_MS, DEVTOOLS_ACTIVE_PORT, FrameRead, HANDSHAKE_KEY, HEADER_END,
-        MAX_HANDSHAKE_BYTES, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT,
-        READ_CHUNK_BYTES, encode_client_frame, next_mask, parse_devtools_active_port, parse_ws_url,
-        try_parse_frame,
-    };
-    use crate::common::rt::{Child, ReadMessage, Runtime, TcpConnection};
-    use crate::session::CaptureError;
-    use std::io;
-    use std::path::Path;
-    use std::time::{Duration, Instant};
+use crate::common::runtime::{Child, ReadMessage, Runtime, TcpConnection};
+use crate::session::CaptureError;
+use std::io;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-    /// Waits for the browser to write its `DevTools` endpoint into `profile` and returns the
-    /// `ws://` URL. Chromium writes the file once it listens, so this needs neither its stderr
-    /// nor its stdout.
-    ///
-    /// # Errors
-    ///
-    /// An environment error when the browser exits first or `timeout_ms` passes without it
-    /// reporting a port.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) async fn wait_for_devtools_url(
-        child: &mut Child,
-        profile: &Path,
-        timeout_ms: u64,
-    ) -> Result<String, CaptureError> {
-        let file = profile.join(DEVTOOLS_ACTIVE_PORT);
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        loop {
-            if let Ok(contents) = Runtime::read_to_string(&file).await
-                && let Some(url) = parse_devtools_active_port(&contents)
-            {
-                return Ok(url);
-            }
-            if child.has_exited() {
-                return Err(CaptureError::environment(
-                    "the browser exited before it reported a DevTools port",
-                ));
-            }
-            if Instant::now() >= deadline {
-                return Err(CaptureError::environment(format!(
-                    "the browser did not report a DevTools port within {timeout_ms} ms"
-                )));
-            }
-            Runtime::sleep(ACTIVE_PORT_POLL_MS).await;
+/// Waits for the browser to write its `DevTools` endpoint into `profile` and returns the
+/// `ws://` URL. Chromium writes the file once it listens, so this needs neither its stderr
+/// nor its stdout.
+///
+/// # Errors
+///
+/// An environment error when the browser exits first or `timeout_ms` passes without it
+/// reporting a port.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn wait_for_devtools_url(
+    child: &mut Child,
+    profile: &Path,
+    timeout_ms: u64,
+) -> Result<String, CaptureError> {
+    let file = profile.join(DEVTOOLS_ACTIVE_PORT);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if let Ok(contents) = Runtime::read_to_string(&file)
+            && let Some(url) = parse_devtools_active_port(&contents)
+        {
+            return Ok(url);
         }
+        if child.has_exited() {
+            return Err(CaptureError::environment(
+                "the browser exited before it reported a DevTools port",
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(CaptureError::environment(format!(
+                "the browser did not report a DevTools port within {timeout_ms} ms"
+            )));
+        }
+        Runtime::sleep(ACTIVE_PORT_POLL_MS);
     }
+}
 
-    /// One `WebSocket` connection to a Chromium `DevTools` endpoint.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) struct WsClient {
-        conn: TcpConnection,
-        buf: Vec<u8>,
-        assembled: Option<Vec<u8>>,
-        mask_state: u32,
-    }
+/// One `WebSocket` connection to a Chromium `DevTools` endpoint.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct WsClient {
+    conn: TcpConnection,
+    buf: Vec<u8>,
+    assembled: Option<Vec<u8>>,
+    mask_state: u32,
+}
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    impl WsClient {
-        /// Connects to `ws://host:port/path` and completes the HTTP/1.1 `WebSocket` upgrade.
-        pub(crate) async fn connect(url: &str) -> io::Result<Self> {
-            let (host, port, path) = parse_ws_url(url)?;
-            let mut conn = TcpConnection::connect(host, port).await?;
-            let request = format!(
-                "GET {path} HTTP/1.1\r\n\
+#[cfg_attr(not(test), allow(dead_code))]
+impl WsClient {
+    /// Connects to `ws://host:port/path` and completes the HTTP/1.1 `WebSocket` upgrade.
+    pub(crate) fn connect(url: &str) -> io::Result<Self> {
+        let (host, port, path) = parse_ws_url(url)?;
+        let mut conn = TcpConnection::connect(host, port)?;
+        let request = format!(
+            "GET {path} HTTP/1.1\r\n\
                  Host: {host}:{port}\r\n\
                  Upgrade: websocket\r\n\
                  Connection: Upgrade\r\n\
                  Sec-WebSocket-Key: {HANDSHAKE_KEY}\r\n\
                  Sec-WebSocket-Version: 13\r\n\
                  \r\n"
-            );
-            conn.write_all(request.as_bytes()).await?;
+        );
+        conn.write_all(request.as_bytes())?;
 
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; READ_CHUNK_BYTES];
-            let header_end = loop {
-                if let Some(pos) = buf
-                    .windows(HEADER_END.len())
-                    .position(|window| window == HEADER_END)
-                {
-                    break pos + HEADER_END.len();
-                }
-                if buf.len() >= MAX_HANDSHAKE_BYTES {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "WebSocket handshake response too large",
-                    ));
-                }
-                let n = conn.read(&mut tmp).await?;
-                if n == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "WebSocket closed during handshake",
-                    ));
-                }
-                buf.extend_from_slice(&tmp[..n]);
-            };
-
-            let header = String::from_utf8_lossy(&buf[..header_end]);
-            let status_line = header.lines().next().unwrap_or_default();
-            if !status_line.contains(" 101 ") {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; READ_CHUNK_BYTES];
+        let header_end = loop {
+            if let Some(pos) = buf
+                .windows(HEADER_END.len())
+                .position(|window| window == HEADER_END)
+            {
+                break pos + HEADER_END.len();
+            }
+            if buf.len() >= MAX_HANDSHAKE_BYTES {
                 return Err(io::Error::new(
-                    io::ErrorKind::ConnectionRefused,
-                    format!("WebSocket upgrade failed: {status_line}"),
+                    io::ErrorKind::InvalidData,
+                    "WebSocket handshake response too large",
                 ));
             }
-            buf.drain(..header_end);
-
-            Ok(Self {
-                conn,
-                buf,
-                assembled: None,
-                mask_state: 0x5A17_C0DE,
-            })
-        }
-
-        /// Sends `payload` as a masked `WebSocket` text frame.
-        pub(crate) async fn send_text(&mut self, payload: &[u8]) -> io::Result<()> {
-            let mask = next_mask(&mut self.mask_state);
-            let frame = encode_client_frame(OP_TEXT, payload, mask);
-            self.conn.write_all(&frame).await
-        }
-
-        /// Reads the next complete `WebSocket` text or binary message; `None` on close/EOF.
-        pub(crate) async fn read_message(&mut self) -> io::Result<Option<Vec<u8>>> {
-            match self.read_message_until(None).await? {
-                ReadMessage::Message(msg) => Ok(Some(msg)),
-                ReadMessage::Eof => Ok(None),
-                ReadMessage::Timeout => unreachable!("unbounded read cannot time out"),
+            let n = conn.read(&mut tmp)?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "WebSocket closed during handshake",
+                ));
             }
-        }
+            buf.extend_from_slice(&tmp[..n]);
+        };
 
-        /// Reads the next `WebSocket` message, returning [`ReadMessage::Timeout`] if a complete
-        /// message is not received within `timeout` while preserving partial frame and fragment
-        /// state.
-        #[cfg_attr(unix, allow(dead_code))]
-        pub(crate) async fn read_message_timeout(
-            &mut self,
-            timeout: Duration,
-        ) -> io::Result<ReadMessage> {
-            let deadline = Instant::now() + timeout;
-            self.read_message_until(Some(deadline)).await
+        let header = String::from_utf8_lossy(&buf[..header_end]);
+        let status_line = header.lines().next().unwrap_or_default();
+        if !status_line.contains(" 101 ") {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("WebSocket upgrade failed: {status_line}"),
+            ));
         }
+        buf.drain(..header_end);
 
-        async fn read_message_until(
-            &mut self,
-            deadline: Option<Instant>,
-        ) -> io::Result<ReadMessage> {
-            loop {
-                match self.read_frame_until(deadline).await? {
-                    FrameRead::Timeout => return Ok(ReadMessage::Timeout),
-                    FrameRead::Eof => {
+        Ok(Self {
+            conn,
+            buf,
+            assembled: None,
+            mask_state: 0x5A17_C0DE,
+        })
+    }
+
+    /// Sends `payload` as a masked `WebSocket` text frame.
+    pub(crate) fn send_text(&mut self, payload: &[u8]) -> io::Result<()> {
+        let mask = next_mask(&mut self.mask_state);
+        let frame = encode_client_frame(OP_TEXT, payload, mask);
+        self.conn.write_all(&frame)
+    }
+
+    /// Reads the next complete `WebSocket` text or binary message; `None` on close/EOF.
+    pub(crate) fn read_message(&mut self) -> io::Result<Option<Vec<u8>>> {
+        match self.read_message_until(None)? {
+            ReadMessage::Message(msg) => Ok(Some(msg)),
+            ReadMessage::Eof => Ok(None),
+            ReadMessage::Timeout => unreachable!("unbounded read cannot time out"),
+        }
+    }
+
+    /// Reads the next `WebSocket` message, returning [`ReadMessage::Timeout`] if a complete
+    /// message is not received within `timeout` while preserving partial frame and fragment
+    /// state.
+    #[cfg_attr(unix, allow(dead_code))]
+    pub(crate) fn read_message_timeout(&mut self, timeout: Duration) -> io::Result<ReadMessage> {
+        let deadline = Instant::now() + timeout;
+        self.read_message_until(Some(deadline))
+    }
+
+    fn read_message_until(&mut self, deadline: Option<Instant>) -> io::Result<ReadMessage> {
+        loop {
+            match self.read_frame_until(deadline)? {
+                FrameRead::Timeout => return Ok(ReadMessage::Timeout),
+                FrameRead::Eof => {
+                    self.assembled = None;
+                    return Ok(ReadMessage::Eof);
+                }
+                FrameRead::Frame(fin, opcode, payload) => match opcode {
+                    OP_CLOSE => {
                         self.assembled = None;
                         return Ok(ReadMessage::Eof);
                     }
-                    FrameRead::Frame(fin, opcode, payload) => match opcode {
-                        OP_CLOSE => {
-                            self.assembled = None;
-                            return Ok(ReadMessage::Eof);
+                    OP_PING => {
+                        let mask = next_mask(&mut self.mask_state);
+                        let pong = encode_client_frame(OP_PONG, &payload, mask);
+                        self.conn.write_all(&pong)?;
+                    }
+                    OP_PONG => {}
+                    OP_TEXT | OP_BINARY => {
+                        if fin {
+                            return Ok(ReadMessage::Message(payload));
                         }
-                        OP_PING => {
-                            let mask = next_mask(&mut self.mask_state);
-                            let pong = encode_client_frame(OP_PONG, &payload, mask);
-                            self.conn.write_all(&pong).await?;
-                        }
-                        OP_PONG => {}
-                        OP_TEXT | OP_BINARY => {
-                            if fin {
-                                return Ok(ReadMessage::Message(payload));
-                            }
-                            self.assembled = Some(payload);
-                        }
-                        OP_CONTINUATION => {
-                            let buf = self.assembled.as_mut().ok_or_else(|| {
-                                io::Error::new(
-                                    io::ErrorKind::InvalidData,
-                                    "unexpected WebSocket continuation frame",
-                                )
-                            })?;
-                            buf.extend_from_slice(&payload);
-                            if fin {
-                                let msg = self.assembled.take().unwrap_or_default();
-                                return Ok(ReadMessage::Message(msg));
-                            }
-                        }
-                        other => {
-                            return Err(io::Error::new(
+                        self.assembled = Some(payload);
+                    }
+                    OP_CONTINUATION => {
+                        let buf = self.assembled.as_mut().ok_or_else(|| {
+                            io::Error::new(
                                 io::ErrorKind::InvalidData,
-                                format!("unsupported WebSocket opcode {other}"),
-                            ));
+                                "unexpected WebSocket continuation frame",
+                            )
+                        })?;
+                        buf.extend_from_slice(&payload);
+                        if fin {
+                            let msg = self.assembled.take().unwrap_or_default();
+                            return Ok(ReadMessage::Message(msg));
                         }
-                    },
-                }
+                    }
+                    other => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("unsupported WebSocket opcode {other}"),
+                        ));
+                    }
+                },
             }
         }
+    }
 
-        async fn read_frame_until(&mut self, deadline: Option<Instant>) -> io::Result<FrameRead> {
-            let mut tmp = [0u8; READ_CHUNK_BYTES];
-            loop {
-                if let Some(frame) = try_parse_frame(&self.buf)? {
-                    self.buf.drain(..frame.consumed);
-                    return Ok(FrameRead::Frame(frame.fin, frame.opcode, frame.payload));
-                }
-                let n = if let Some(limit) = deadline {
-                    let remaining = limit.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        return Ok(FrameRead::Timeout);
-                    }
-                    match self.conn.read_timeout(&mut tmp, remaining).await? {
-                        Some(n) => n,
-                        None => return Ok(FrameRead::Timeout),
-                    }
-                } else {
-                    self.conn.read(&mut tmp).await?
-                };
-                if n == 0 {
-                    if self.buf.is_empty() {
-                        return Ok(FrameRead::Eof);
-                    }
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "WebSocket stream ended mid-frame",
-                    ));
-                }
-                self.buf.extend_from_slice(&tmp[..n]);
+    fn read_frame_until(&mut self, deadline: Option<Instant>) -> io::Result<FrameRead> {
+        let mut tmp = [0u8; READ_CHUNK_BYTES];
+        loop {
+            if let Some(frame) = try_parse_frame(&self.buf)? {
+                self.buf.drain(..frame.consumed);
+                return Ok(FrameRead::Frame(frame.fin, frame.opcode, frame.payload));
             }
+            let n = if let Some(limit) = deadline {
+                let remaining = limit.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Ok(FrameRead::Timeout);
+                }
+                match self.conn.read_timeout(&mut tmp, remaining)? {
+                    Some(n) => n,
+                    None => return Ok(FrameRead::Timeout),
+                }
+            } else {
+                self.conn.read(&mut tmp)?
+            };
+            if n == 0 {
+                if self.buf.is_empty() {
+                    return Ok(FrameRead::Eof);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "WebSocket stream ended mid-frame",
+                ));
+            }
+            self.buf.extend_from_slice(&tmp[..n]);
         }
     }
 }
@@ -569,11 +547,10 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "sync")]
     #[test]
-    fn sync_ws_client_roundtrips_frames_and_pings() {
+    fn ws_client_roundtrips_frames_and_pings() {
         let (url, server) = spawn_mock_ws_server();
-        let mut client = super::sync::WsClient::connect(&url).unwrap();
+        let mut client = WsClient::connect(&url).unwrap();
         client
             .send_text(br#"{"id":1,"method":"Browser.getVersion"}"#)
             .unwrap();
@@ -583,9 +560,8 @@ mod tests {
         server.join().unwrap();
     }
 
-    #[cfg(feature = "sync")]
     #[test]
-    fn sync_ws_client_times_out_when_idle() {
+    fn ws_client_times_out_when_idle() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
@@ -605,12 +581,12 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(80));
         });
         let url = format!("ws://127.0.0.1:{port}/devtools/browser/idle");
-        let mut client = super::sync::WsClient::connect(&url).unwrap();
+        let mut client = WsClient::connect(&url).unwrap();
         assert!(matches!(
             client
                 .read_message_timeout(std::time::Duration::from_millis(10))
                 .unwrap(),
-            crate::common::rt_sync::ReadMessage::Timeout
+            crate::common::runtime::ReadMessage::Timeout
         ));
         server.join().unwrap();
     }
@@ -641,70 +617,30 @@ mod tests {
         (command, profile)
     }
 
-    #[cfg(all(feature = "sync", unix))]
+    #[cfg(unix)]
     #[test]
-    fn sync_discovery_reads_the_port_the_browser_writes() {
-        use crate::common::rt_sync::Runtime;
-        let wait = super::sync::wait_for_devtools_url;
+    fn discovery_reads_the_port_the_browser_writes() {
+        use crate::common::runtime::Runtime;
+        let wait = wait_for_devtools_url;
 
-        let (command, profile) = fake_browser("sync-ok", WRITES_PORT);
+        let (command, profile) = fake_browser("ok", WRITES_PORT);
         let mut child = Runtime::spawn(command).unwrap();
         assert_eq!(wait(&mut child, &profile, 10_000).unwrap(), REPORTED_URL);
 
-        let (command, profile) = fake_browser("sync-exit", "exit 0");
+        let (command, profile) = fake_browser("exit", "exit 0");
         let mut child = Runtime::spawn(command).unwrap();
         let error = wait(&mut child, &profile, 10_000).unwrap_err();
         assert!(error.message.contains("exited"), "{error}");
 
-        let (command, profile) = fake_browser("sync-silent", "sleep 30");
+        let (command, profile) = fake_browser("silent", "sleep 30");
         let mut child = Runtime::spawn(command).unwrap();
         let error = wait(&mut child, &profile, GIVE_UP_MS).unwrap_err();
         assert!(error.message.contains("did not report"), "{error}");
     }
 
-    #[cfg(all(feature = "async", unix))]
-    #[tokio::test]
-    async fn async_discovery_reads_the_port_the_browser_writes() {
-        use crate::common::rt_async::Runtime;
-        let wait = super::asynchronous::wait_for_devtools_url;
-
-        let (command, profile) = fake_browser("async-ok", WRITES_PORT);
-        let mut child = Runtime::spawn(command).unwrap();
-        assert_eq!(
-            wait(&mut child, &profile, 10_000).await.unwrap(),
-            REPORTED_URL
-        );
-
-        let (command, profile) = fake_browser("async-exit", "exit 0");
-        let mut child = Runtime::spawn(command).unwrap();
-        let error = wait(&mut child, &profile, 10_000).await.unwrap_err();
-        assert!(error.message.contains("exited"), "{error}");
-
-        let (command, profile) = fake_browser("async-silent", "sleep 30");
-        let mut child = Runtime::spawn(command).unwrap();
-        let error = wait(&mut child, &profile, GIVE_UP_MS).await.unwrap_err();
-        assert!(error.message.contains("did not report"), "{error}");
-    }
-
-    #[cfg(feature = "async")]
-    #[tokio::test]
-    async fn async_ws_client_roundtrips_frames_and_pings() {
-        let (url, server) = spawn_mock_ws_server();
-        let mut client = super::asynchronous::WsClient::connect(&url).await.unwrap();
-        client
-            .send_text(br#"{"id":1,"method":"Browser.getVersion"}"#)
-            .await
-            .unwrap();
-        let reply = client.read_message().await.unwrap().unwrap();
-        assert_eq!(reply, br#"{"id":1,"result":{}}"#);
-        assert_eq!(client.read_message().await.unwrap(), None);
-        server.join().unwrap();
-    }
-
-    #[cfg(feature = "async")]
-    #[tokio::test]
-    async fn async_ws_client_timeout_enforces_deadline_and_preserves_partial_state() {
-        use crate::common::rt_async::ReadMessage;
+    #[test]
+    fn ws_client_timeout_enforces_deadline_and_preserves_partial_state() {
+        use crate::common::runtime::ReadMessage;
         use std::time::Duration;
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -740,23 +676,20 @@ mod tests {
         });
 
         let url = format!("ws://127.0.0.1:{port}/devtools/browser/timeout-test");
-        let mut client = super::asynchronous::WsClient::connect(&url).await.unwrap();
+        let mut client = WsClient::connect(&url).unwrap();
 
         let first = client
             .read_message_timeout(Duration::from_millis(60))
-            .await
             .unwrap();
         assert!(matches!(first, ReadMessage::Timeout));
 
         let second = client
             .read_message_timeout(Duration::from_millis(120))
-            .await
             .unwrap();
         assert!(matches!(second, ReadMessage::Timeout));
 
         let third = client
             .read_message_timeout(Duration::from_millis(1000))
-            .await
             .unwrap();
         match third {
             ReadMessage::Message(msg) => assert_eq!(msg, b"abcdef"),
@@ -765,19 +698,17 @@ mod tests {
 
         let eof = client
             .read_message_timeout(Duration::from_millis(1000))
-            .await
             .unwrap();
         assert!(matches!(eof, ReadMessage::Eof));
         drop(client);
         server.join().unwrap();
     }
 
-    #[cfg(feature = "async")]
-    fn other_label(msg: &crate::common::rt_async::ReadMessage) -> &'static str {
+    fn other_label(msg: &crate::common::runtime::ReadMessage) -> &'static str {
         match msg {
-            crate::common::rt_async::ReadMessage::Message(_) => "Message",
-            crate::common::rt_async::ReadMessage::Timeout => "Timeout",
-            crate::common::rt_async::ReadMessage::Eof => "Eof",
+            crate::common::runtime::ReadMessage::Message(_) => "Message",
+            crate::common::runtime::ReadMessage::Timeout => "Timeout",
+            crate::common::runtime::ReadMessage::Eof => "Eof",
         }
     }
 }

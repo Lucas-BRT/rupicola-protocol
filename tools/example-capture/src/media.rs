@@ -2,7 +2,7 @@
 //! `preview.png`, `walkthrough.gif` and, when there are annotations, their annotated twins.
 
 use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
-use jacana::sync::{CaptureBackend, annotate_png, annotate_video, mp4_to_gif, run_plan};
+use jacana::{CaptureBackend, annotate_png, annotate_video, mp4_to_gif, run_plan};
 use jacana_protocol::{AnnotationBox, UiAction};
 use std::fs;
 use std::path::PathBuf;

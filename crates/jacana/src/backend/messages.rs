@@ -1,4 +1,4 @@
-//! Error messages both flavours of the backends report.
+//! Error messages several backends report.
 
 pub(crate) const RECORDING_RUNNING: &str = "a recording is already running";
 pub(crate) const NO_RECORDING: &str = "no recording is running";

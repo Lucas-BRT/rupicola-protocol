@@ -1,5 +1,4 @@
-//! What the shared code needs from the runtime, blocking flavour. `rt_async` has the same
-//! names; the shared code is written once, async-first, and this is where it blocks.
+//! Processes, pipes, files and sockets, as the sessions use them.
 
 use crate::backend::tool::Tool;
 use crate::session::CaptureError;
@@ -54,14 +53,10 @@ impl Child {
         self.inner.wait()
     }
 
-    /// The process's id; `None` once it was seen to end.
+    /// The process's id.
     #[cfg(unix)]
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "the tokio child has no id once it ended"
-    )]
-    pub(crate) fn id(&self) -> Option<u32> {
-        Some(self.inner.id())
+    pub(crate) fn id(&self) -> u32 {
+        self.inner.id()
     }
 
     /// Whether the process has already ended.

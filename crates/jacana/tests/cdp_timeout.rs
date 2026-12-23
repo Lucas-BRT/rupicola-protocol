@@ -67,25 +67,9 @@ fn assert_timed_out(error: &CaptureError, elapsed: Duration) {
     );
 }
 
-#[tokio::test]
-async fn a_browser_that_never_answers_times_out_asynchronously() {
-    use jacana::asynchronous::{CdpBackend, run_plan};
-
-    let workspace = Workspace::new("async");
-    let backend = CdpBackend::new(workspace.browser());
-    let started = Instant::now();
-    let result = tokio::time::timeout(HANG_LIMIT, run_plan(&backend, &plan(), workspace.out()))
-        .await
-        .expect("the capture hung on a browser that never answers");
-    let Err(error) = result else {
-        panic!("a browser that never answers should fail the capture");
-    };
-    assert_timed_out(&error, started.elapsed());
-}
-
 #[test]
-fn a_browser_that_never_answers_times_out_synchronously() {
-    use jacana::sync::{CdpBackend, run_plan};
+fn a_browser_that_never_answers_times_out() {
+    use jacana::{CdpBackend, run_plan};
 
     let workspace = Workspace::new("sync");
     let backend = CdpBackend::new(workspace.browser());

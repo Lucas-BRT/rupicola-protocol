@@ -1,5 +1,4 @@
-//! The `ffmpeg` commands that draw annotations and make GIFs; running them is up to
-//! [`crate::sync`] or [`crate::asynchronous`].
+//! The `ffmpeg` commands that draw annotations and make GIFs; `common` runs them.
 
 use jacana_protocol::{AnnotationBox, CoordinateSpace, SomMark};
 use std::io;

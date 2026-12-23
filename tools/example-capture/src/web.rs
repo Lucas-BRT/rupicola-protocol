@@ -1,7 +1,7 @@
 //! Capture the project workspace served at the supplied URL.
 use crate::media::Walkthrough;
+use jacana::WebBackend;
 use jacana::session::{Environment, Target};
-use jacana::sync::{WebBackend, WebDiscovery as _};
 use jacana_protocol::UiAction;
 
 const VIEWPORT: [u32; 2] = [1280, 720];
