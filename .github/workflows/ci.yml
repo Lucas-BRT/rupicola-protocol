@@ -94,4 +94,4 @@ jobs:
           JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,firefox,x11,wayland' || runner.os == 'Windows' && 'cdp,firefox,windows' || '' }}
       - name: Download and run the vendored ffmpeg
         if: runner.os != 'macOS'
-        run: cargo nextest run --locked -p jacana --lib --features ffmpeg-vendored ffmpeg::
+        run: "cargo nextest run --locked -p jacana --lib --features ffmpeg-vendored ffmpeg::"
