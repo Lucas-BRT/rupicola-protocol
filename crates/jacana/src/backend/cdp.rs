@@ -31,8 +31,7 @@ pub(crate) const BROWSER_CANDIDATES: [&str; 10] = [
     "vivaldi",
 ];
 
-/// Lightweight Web capture backend using a local Chromium/Chrome binary directly, requiring no
-/// Node.js or Playwright installation.
+/// Web capture backend that drives an installed Chromium-family browser directly.
 ///
 /// On Unix it talks to the headless browser over `--remote-debugging-pipe`. Elsewhere it launches
 /// the browser with `--remote-debugging-port=0` and drives the Chrome `DevTools` Protocol over a

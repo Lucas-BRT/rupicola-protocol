@@ -13,6 +13,7 @@ use jacana_protocol::{SnapshotSource, UiAction, WidgetKind};
 use std::{fs, sync::atomic::Ordering};
 
 in_every_browser!(
+    the_example_apps_answer_their_controls,
     one_page_serves_actions_two_checkpoints_and_a_clip,
     the_page_gives_a_tree_only_as_much_as_the_plan_asks,
     a_missing_element_is_a_target_error,
@@ -31,10 +32,10 @@ const CLIP_MS: u64 = 600;
 const COUNTER_AFTER_ADD: &str = "3 remaining · 4 total";
 /// The shortest acceptable clip: most of the 600 ms walkthrough.
 const MIN_CLIP_SECONDS: f64 = 0.4;
-/// A port nothing listens on.
 const LOCALE: &str = "pt-BR";
 const TIMEOUT_MS: u64 = 5000;
 const ADD_BUTTON_ID: &str = "add-btn";
+/// A port nothing listens on.
 const CLOSED_PORT_URL: &str = "http://127.0.0.1:1/";
 
 /// Duration of a video in seconds, when `ffprobe` is installed.
@@ -181,9 +182,12 @@ fn a_missing_element_is_a_target_error(backend: &dyn CaptureBackend) {
             target_id: "no-such-element".to_owned(),
         },
     }];
-    let error = run_plan(backend, &plan(&url, steps), &out).unwrap_err();
+    let mut plan = plan(&url, steps);
+    plan.environment.timeout_ms = Some(TIMEOUT_MS);
+    let error = run_plan(backend, &plan, &out).unwrap_err();
     stop.store(true, Ordering::Relaxed);
     assert_eq!(error.class, ErrorClass::Target);
+    assert!(error.message.contains("no-such-element"), "{error}");
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -392,4 +396,36 @@ fn scroll_actions_reach_an_element_a_position_and_the_end(backend: &dyn CaptureB
         shots[3].1, shots[4].1,
         "scroll-to-end did not reach the key's end"
     );
+}
+
+fn the_example_apps_answer_their_controls(backend: &dyn CaptureBackend) {
+    let key = |name: &str| format!("[data-k=\"{name}\"]");
+    let apps = [
+        (
+            "pomodoro",
+            vec!["[data-secs=\"300\"]".to_owned()],
+            vec![("display", "05:00")],
+        ),
+        (
+            "unit-calculator",
+            ["+", "1", "6", "="].map(key).to_vec(),
+            vec![("val", "64"), ("conv", "64 px = 4.00 rem (base 16px)")],
+        ),
+    ];
+    for (app, clicks, shown) in apps {
+        let (url, stop) = support::serve_app(app);
+        let out = support::out_dir(&format!("{}-{app}", backend.id()));
+        let steps = clicks
+            .into_iter()
+            .map(|target_id| act(UiAction::Click { target_id }))
+            .chain([checkpoint("after", false)])
+            .collect();
+        let bundle = run_plan(backend, &plan(&url, steps), &out).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let tree = bundle.checkpoints[0].snapshot.as_ref().unwrap();
+        for (id, text) in shown {
+            assert_eq!(tree.find_by_id(id).unwrap().label.as_deref(), Some(text));
+        }
+        support::finish(&out);
+    }
 }

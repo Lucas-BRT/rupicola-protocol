@@ -79,12 +79,6 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: bash .github/scripts/install-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
-      - name: Install Playwright with Chromium and Firefox
-        if: runner.os == 'Linux'
-        run: |
-          npm install --prefix "$RUNNER_TEMP/playwright" playwright@1.66.1
-          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium firefox
-          echo "JACANA_PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
       - name: Use the runner's Chrome for the CDP tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -94,11 +88,10 @@ jobs:
           "JACANA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: cargo nextest run --locked --workspace
         env:
-          # A missing browser or media tool fails the CDP tests instead of skipping them.
-          JACANA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
+          # A missing media tool fails the tests that need it instead of skipping them.
           JACANA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
-          # Likewise for every test of these backends.
-          JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,x11,wayland,playwright,firefox' || runner.os == 'Windows' && 'cdp' || '' }}
+          # Likewise for every test of these backends. The runners come with both browsers.
+          JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,firefox,x11,wayland' || runner.os == 'Windows' && 'cdp,firefox' || '' }}
       - name: Download and run the vendored ffmpeg
         if: runner.os != 'macOS'
         run: cargo nextest run --locked -p jacana --lib --features ffmpeg-vendored ffmpeg::

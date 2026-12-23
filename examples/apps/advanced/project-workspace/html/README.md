@@ -14,4 +14,4 @@ This exercises a range of native HTML elements; it is not a complete catalogue o
 
 ![Workspace walkthrough](media/walkthrough.gif)
 
-To regenerate, run `cargo run -p example-capture -- workspace --framework html` from the repository root. The tool serves the page and writes to this directory’s `media/` automatically. Playwright, Chromium and FFmpeg must be available; set `JACANA_PLAYWRIGHT_DIR` to the Playwright module path.
+To regenerate, run `cargo run -p example-capture -- workspace --framework html` from the repository root. The tool serves the page and writes to this directory’s `media/` automatically. A Chromium-family browser and FFmpeg must be installed.

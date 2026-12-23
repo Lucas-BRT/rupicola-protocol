@@ -65,8 +65,13 @@ pub fn finish(dir: &Path) {
 
 /// Serves the CRUD example until the returned flag is set.
 pub fn serve_example() -> (String, Arc<AtomicBool>) {
+    serve_app("tasks")
+}
+
+/// Serves the page of one of `examples/apps/medium` until the returned flag is set.
+pub fn serve_app(name: &str) -> (String, Arc<AtomicBool>) {
     let page = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/apps/medium/tasks/html/index.html");
+        .join(format!("../../examples/apps/medium/{name}/html/index.html"));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/index.html", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();

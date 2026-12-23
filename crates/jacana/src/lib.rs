@@ -19,16 +19,13 @@ mod ffmpeg;
 pub mod ffmpeg;
 pub mod session;
 
-#[cfg(unix)]
-pub use backend::GtkBroadwayBackend;
 pub use backend::{
     AndroidAdbBackend, CdpBackend, CommandVisionDetector, FirefoxBackend, VisionDetection,
-    WebBackend,
 };
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub use backend::{LinuxWaylandBackend, LinuxX11Backend};
 #[cfg(feature = "ffmpeg")]
 pub use common::annotate::{annotate_png, annotate_som_png, annotate_video, mp4_to_gif};
-pub use common::probe::probe_environment;
+pub use common::probe::{installed_browser, probe_environment};
 pub use common::runner::{run_plan, run_plan_with_vision};
 pub use common::traits::{CaptureBackend, CaptureSession, VisionDetector};

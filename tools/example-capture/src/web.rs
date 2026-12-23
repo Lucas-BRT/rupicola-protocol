@@ -1,6 +1,6 @@
 //! Capture the project workspace served at the supplied URL.
 use crate::media::Walkthrough;
-use jacana::WebBackend;
+use jacana::CdpBackend;
 use jacana::session::{Environment, Target};
 use jacana_protocol::UiAction;
 
@@ -11,7 +11,7 @@ const STEP_PAUSE_MS: u64 = 500;
 const NEW_PROJECT_PAUSE_MS: u64 = 800;
 
 pub fn capture(framework: &str, url: Option<&str>) -> Result<(), String> {
-    let backend = WebBackend::discover("chromium").ok_or("Playwright not found")?;
+    let backend = CdpBackend::discover().ok_or("no Chromium-family browser found")?;
     let app_dir = crate::root()
         .join("examples/apps/advanced/project-workspace")
         .join(framework);

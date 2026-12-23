@@ -8,7 +8,7 @@ const CGNAT_FIRST_OCTET: u8 = 100;
 const CGNAT_MIN_SECOND_OCTET: u8 = 64;
 const CGNAT_MAX_SECOND_OCTET: u8 = 127;
 
-/// Network access policy enforced by web capture backends (`WebBackend`, `CdpBackend`).
+/// Network access policy enforced by web capture backends (`CdpBackend`, `FirefoxBackend`).
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NetworkPolicy {

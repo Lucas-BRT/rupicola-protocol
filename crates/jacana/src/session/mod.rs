@@ -105,7 +105,7 @@ impl Target {
     }
 
     /// The program to run and its arguments, for the backends that run one.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     pub(crate) fn as_program(&self) -> Result<(&str, &[String]), CaptureError> {
         match self {
             Self::Program { command, args } => Ok((command, args)),

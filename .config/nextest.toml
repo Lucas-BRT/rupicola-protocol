@@ -3,3 +3,8 @@
 [[profile.default.overrides]]
 filter = "package(jacana) and binary(web_pages) and test(/record|frames|clip/)"
 threads-required = "num-cpus"
+
+# A browser is many processes.
+[[profile.default.overrides]]
+filter = "package(jacana) and (binary(web_pages) or binary(session_web) or binary(conformance))"
+threads-required = 2

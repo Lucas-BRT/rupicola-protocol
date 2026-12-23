@@ -4,9 +4,9 @@
 
 use crate::media::Walkthrough;
 use crate::support::serve_dir;
+use jacana::CdpBackend;
 #[cfg(unix)]
 use jacana::LinuxX11Backend;
-use jacana::WebBackend;
 use jacana::session::{Environment, Target};
 use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
@@ -40,7 +40,7 @@ fn ann(x: f64, y: f64, width: f64, height: f64, label: &str) -> AnnotationBox {
 }
 
 fn capture_web_app(
-    web: &WebBackend,
+    web: &CdpBackend,
     root: &Path,
     name: &str,
     actions: Vec<UiAction>,
@@ -70,7 +70,7 @@ fn capture_web_app(
     result.unwrap_or_else(|e| panic!("capture {name}: {e}"));
 }
 
-fn capture_crud_tasks(web: &WebBackend, root: &Path) {
+fn capture_crud_tasks(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -98,7 +98,7 @@ fn capture_crud_tasks(web: &WebBackend, root: &Path) {
     );
 }
 
-fn capture_pomodoro_timer(web: &WebBackend, root: &Path) {
+fn capture_pomodoro_timer(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -126,7 +126,7 @@ fn capture_pomodoro_timer(web: &WebBackend, root: &Path) {
     );
 }
 
-fn capture_unit_calculator(web: &WebBackend, root: &Path) {
+fn capture_unit_calculator(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -201,7 +201,7 @@ fn capture_gtk4_app(root: &Path) {
 
 pub fn run() {
     let root = crate::root();
-    let web = WebBackend::discover("chromium").expect("Playwright with Chromium is required");
+    let web = CdpBackend::discover().expect("a Chromium-family browser is required");
     capture_crud_tasks(&web, &root);
     capture_pomodoro_timer(&web, &root);
     capture_unit_calculator(&web, &root);

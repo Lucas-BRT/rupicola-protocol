@@ -320,37 +320,6 @@ fn firefox_over_bidi() {
     Fixture::page().check(&backend, "page");
 }
 
-/// Checks `engine` through Playwright, which has to be installed together with that browser.
-fn over_playwright(engine: &str, requirement: &str) {
-    let Some(backend) = jacana::WebBackend::discover(engine) else {
-        support::skip(requirement, "no Node.js or Playwright");
-        return;
-    };
-    let fixture = Fixture::page();
-    let out = support::out_dir(&format!("conformance-start-{engine}"));
-    let started = backend.start(&fixture.target, &Fixture::environment(), &out);
-    support::finish(&out);
-    match started {
-        Err(error) if error.message.contains("cannot start the browser") => {
-            support::skip(requirement, &error.message);
-        }
-        started => {
-            started.unwrap().finish().unwrap();
-            fixture.check(&backend, engine);
-        }
-    }
-}
-
-#[test]
-fn chromium_over_playwright() {
-    over_playwright("chromium", "playwright");
-}
-
-#[test]
-fn firefox_over_playwright() {
-    over_playwright("firefox", "firefox");
-}
-
 #[cfg(unix)]
 #[test]
 fn linux_x11() {
@@ -386,6 +355,7 @@ fn the_probe_and_the_backends_agree() {
     #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has more backends"))]
     let mut backends: Vec<Box<dyn CaptureBackend>> = vec![
         Box::new(jacana::CdpBackend::new("chromium")),
+        Box::new(jacana::FirefoxBackend::new("firefox")),
         Box::new(jacana::AndroidAdbBackend::default()),
     ];
     #[cfg(unix)]

@@ -44,13 +44,7 @@ With either feature, the environment variable `JACANA_FFMPEG_BIN` names another 
 
 ### 2. Install what the backend needs
 
-The web backend drives a browser through Playwright. Its clips also need an installed `ffmpeg`, unless you chose `ffmpeg-vendored`:
-
-```sh
-npm install playwright
-npx playwright install chromium
-export JACANA_PLAYWRIGHT_DIR="$PWD/node_modules/playwright"
-```
+The web backends drive a browser that is already installed: any of the Chromium family (`CdpBackend`) or Firefox (`FirefoxBackend`). They find it on `PATH`; `JACANA_CHROMIUM_BIN` and `JACANA_FIREFOX_BIN` name another one. Clips also need an installed `ffmpeg`, unless you chose `ffmpeg-vendored`.
 
 Every backend lists its own requirements in [Capture Backends](#capture-backends-jacana).
 
@@ -80,11 +74,11 @@ let plan = Plan {
 
 - A `Checkpoint` is a screenshot; a clip is everything between `StartRecording` and `StopRecording`. Ids become file names, so they may only hold letters, digits, `-` and `_`.
 - A `target_id` names a widget the same way on every backend that has a UI tree: by id (`"go"`), by the text it shows (`"text=Save"`), or by its kind and exact label (`"kind=button[name=\"Save\"]"`, or just `"kind=button"` when there is only one). An action needs a selector that names a single widget; a wait is content with any.
-- Web backends also take `"css=button.primary"` and `"xpath=//li[2]"`, and `WebBackend` any [Playwright selector](https://playwright.dev/docs/selectors). Desktop and Android backends also take a widget's label (`"Save"`).
-- On the web backend an action returns once its effect is on screen: the driver waits for the page to paint a few frames without scrolling, so a `Checkpoint` right after `PressKey`, `Scroll` or `Click` shows the result. `environment.settle_ms` adds a fixed pause after every action for pages that animate for longer.
+- Web backends also take `"css=button.primary"` and `"xpath=//li[2]"`. Desktop and Android backends also take a widget's label (`"Save"`).
+- On the web backends an action returns once its effect is on screen: the session waits for the page to paint a few frames without scrolling, so a `Checkpoint` right after `PressKey`, `Scroll` or `Click` shows the result. `environment.settle_ms` adds a fixed pause after every action for pages that animate for longer.
 - `UiAction::Scroll` scrolls by a delta: with the mouse wheel where the pointer is, or, with a `target_id`, the element (or its closest scrollable ancestor) without moving the pointer. `ScrollIntoView` brings an element on screen without moving the pointer, `ScrollTo` goes to an offset and `ScrollToEnd` to the end, of the page or, with a `target_id`, of an element.
-- `Checkpoint { full_page: true }` shoots the whole scrollable page instead of the viewport. It needs the `full-page` capability, which only `WebBackend` has.
-- `Environment` also sets `scale`, `color_scheme`, `reduced_motion`, `locale`, a per-step `timeout_ms` and the `frame_interval_ms` of recordings; backends ignore what they have no notion of. On the CDP backend `timeout_ms` (10 s when unset, 60 s for opening the first page while the browser starts) also bounds every command sent to the browser, so a browser that stops answering fails the capture with a target error instead of hanging it.
+- `Checkpoint { full_page: true }` shoots the whole scrollable page instead of the viewport. It needs the `full-page` capability, which only the web backends have.
+- `Environment` also sets `scale`, `color_scheme`, `reduced_motion`, `locale`, a per-step `timeout_ms` and the `frame_interval_ms` of recordings; backends ignore what they have no notion of. On the web backends `timeout_ms` (10 s when unset, 60 s for opening the first page while the browser starts) also bounds every command sent to the browser, so a browser that stops answering fails the capture with a target error instead of hanging it.
 
 A plan is plain data, so it can also be written as JSON and read with `serde_json::from_str::<Plan>`. Anything left out takes its default:
 
@@ -106,17 +100,18 @@ A plan is plain data, so it can also be written as JSON and read with `serde_jso
 ### 4. Run it
 
 ```rust
-use jacana::{WebBackend, run_plan};
+use jacana::{installed_browser, run_plan};
 use std::path::Path;
 
 fn main() -> Result<(), jacana::session::CaptureError> {
-    // Finds Node.js and the Playwright module named by JACANA_PLAYWRIGHT_DIR.
-    let Some(backend) = WebBackend::discover("chromium") else {
-        eprintln!("Playwright not found");
+    // A Chromium-family browser, or else Firefox. `CdpBackend::discover()` and
+    // `FirefoxBackend::discover()` look for one of them.
+    let Some(backend) = installed_browser() else {
+        eprintln!("no Chromium-family browser and no Firefox found");
         return Ok(());
     };
 
-    let bundle = run_plan(&backend, &plan, Path::new("target/capture-a-page"))?;
+    let bundle = run_plan(backend.as_ref(), &plan, Path::new("target/capture-a-page"))?;
     for checkpoint in &bundle.checkpoints {
         println!("checkpoint {}: {}", checkpoint.id, checkpoint.png.display());
     }
@@ -129,7 +124,7 @@ fn main() -> Result<(), jacana::session::CaptureError> {
 
 ```console
 $ cargo run -p jacana --example capture_a_page
-web-playwright can do ["actions","waits","ui-tree","marks","video","color-scheme","scale","full-page"]
+web-chromium-cdp can do ["actions","touch","waits","ui-tree","marks","video","color-scheme","scale","full-page"]
 checkpoint before: target/capture-a-page/before.png
 checkpoint after: target/capture-a-page/after.png
 clip click: target/capture-a-page/click.mp4
@@ -219,10 +214,9 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 
 | Backend | Target | Requirements | Capabilities |
 | :--- | :--- | :--- | :--- |
-| `WebBackend` | Web (`chromium` / `firefox` / `webkit`) | Node.js + Playwright, `ffmpeg` for clips | `actions`, `waits`, `ui-tree`, `marks`, `video`, `color-scheme`, `scale`, `full-page` |
-| `CdpBackend` | Web (no Node/Playwright) | Local Chromium / Chrome / Brave, `ffmpeg` for clips | the same, and `touch` |
+| `CdpBackend` | Web, in Chromium, Chrome, Edge, Brave or Vivaldi | the browser, `ffmpeg` for clips | `actions`, `touch`, `waits`, `ui-tree`, `marks`, `video`, `color-scheme`, `scale`, `full-page` |
+| `FirefoxBackend` | Web, in Firefox (tested with 162) | the browser, `ffmpeg` for clips | the same; clips are made of screenshots, so they have fewer frames |
 | `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `keyboard`, `waits`, `ui-tree`, `marks`, `video` |
-| `GtkBroadwayBackend` | Linux GTK4 (no X11/Wayland) | `gtk4-broadwayd`, `WebBackend` | `pointer`, `video` |
 | `LinuxWaylandBackend` | Linux Wayland (nested `weston`) | those of `LinuxX11Backend`, and `weston` | the same; it types what a US keyboard has. With `compositor: "cosmic-comp"` the window goes where the compositor puts it, so there are no `widgets`, `hover` and `marks`. |
 | `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `keyboard` (printable ASCII; `GoBack`, `GoHome` and `AppSwitch` are its buttons), `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 
@@ -264,14 +258,15 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
   | :--- | :--- |
   | `rupicola-capture` / `rupicola_capture` | `jacana` |
   | `rupicola-protocol` / `rupicola_protocol` | `jacana-protocol` / `jacana_protocol` |
-  | `RUPICOLA_CHROMIUM_BIN`, `RUPICOLA_PLAYWRIGHT_DIR` | `JACANA_CHROMIUM_BIN`, `JACANA_PLAYWRIGHT_DIR` |
+  | `RUPICOLA_CHROMIUM_BIN` | `JACANA_CHROMIUM_BIN` |
 
   The old environment variables are no longer read. The wire format is unchanged by the rename.
 - Clips, annotations, GIFs, `LinuxX11Backend` and `LinuxWaylandBackend` now need the `ffmpeg` feature, which runs the installed `ffmpeg` as before, or `ffmpeg-vendored`, which brings one.
-- What runs a capture is at the root of the crate: `jacana::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}`. The shared types are in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
+- What runs a capture is at the root of the crate: `jacana::{run_plan, CaptureBackend, CaptureSession, CdpBackend, LinuxX11Backend, annotate_png, ...}`. The shared types are in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
 - Coming from an unreleased commit with the `sync` and `async` features: both are gone, with the `jacana::sync` and `jacana::asynchronous` modules and the `WebDiscovery` and `CdpDiscovery` traits. Import from the root, drop every `.await`, and call `run_plan` and `probe_environment` inside `tokio::task::spawn_blocking` in async code. A blocking call is not cancelled by dropping its task.
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
-- `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
+- `WebBackend` is gone, and with it Node.js, Playwright and `RUPICOLA_PLAYWRIGHT_DIR`. Use `CdpBackend` for its `chromium` engine and `FirefoxBackend` for `firefox`; both drive a browser that is already installed. Selectors only Playwright has, such as `role=`, are now `kind=button[name="Save"]`. There is no replacement for `webkit` yet: a Safari backend is planned.
+- `GtkBroadwayBackend` is gone too. `LinuxX11Backend` and `LinuxWaylandBackend` capture the same applications, and can do more.
 - `display_num` of `LinuxX11Backend` and `LinuxWaylandBackend` is an `Option<u16>`: unset, the default, takes the first free display. A display already in use is now an error; before, the session silently captured and clicked on whatever was running there.
 - Capabilities are finer: `Capability` gained `Widgets`, `Hover`, `Keyboard`, `Touch`, `Waits` and `Marks`, and the X11, Wayland and Android backends no longer declare `Actions`, most of which they refused halfway through a plan. Such a plan is now refused before it starts.
 - `AndroidAdbBackend` launches its target and stops it at the end; it used to ignore it. `Target::Screen` keeps the old behaviour. Coordinates are always logical units; they used to be pixels until a tree had been read. Build it with `..AndroidAdbBackend::default()`: it has a new `adb` field.
@@ -301,7 +296,7 @@ The functional apps below contain **zero Jacana code inside them**; some basic p
 - [Tasks CRUD (`examples/apps/medium/tasks/html`)](examples/apps/medium/tasks/html/README.md) — Web form, filters, checkboxes, live DOM snapshot
 - [Pomodoro Timer (`examples/apps/medium/pomodoro/html`)](examples/apps/medium/pomodoro/html/README.md) — Animated SVG ring, presets, theme toggle
 - [Unit Calculator (`examples/apps/medium/unit-calculator/html`)](examples/apps/medium/unit-calculator/html/README.md) — Keypad grid, expression evaluation, unit converter
-- [GTK4 Notes (`examples/apps/medium/notes/gtk4`)](examples/apps/medium/notes/gtk4/README.md) — Native Linux GTK4 app in pure Rust (captured headless via `Xvfb` and `gtk4-broadwayd`)
+- [GTK4 Notes (`examples/apps/medium/notes/gtk4`)](examples/apps/medium/notes/gtk4/README.md) — Native Linux GTK4 app in pure Rust (captured headless via `Xvfb`)
 - [Basic examples and protocol fixtures (`examples/apps`)](examples/apps/README.md) — `linux_iced`, `linux_gtk4`, `linux_libcosmic`, `web_html`, `web_react`
 
 ## Development & Verification

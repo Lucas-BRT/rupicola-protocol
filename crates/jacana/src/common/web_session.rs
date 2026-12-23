@@ -2,10 +2,9 @@
 
 use crate::backend::artifacts::Artifacts;
 use crate::backend::dom_tree::{DOM_SNAPSHOT_JS, DomTree};
+use crate::backend::encoder::{Encoder, FRAME_LIST, FRAMES_DIR, Frame};
 use crate::backend::messages::{NO_FRAMES, NO_RECORDING, RECORDING_RUNNING};
 use crate::backend::tree_query;
-use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
-use crate::backend::web_driver::Frame;
 use crate::common::runtime::{Runtime, WORK_LIMIT};
 use crate::common::traits::CaptureSession;
 use crate::session::{

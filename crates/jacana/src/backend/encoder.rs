@@ -1,5 +1,3 @@
-use super::dom_tree::DOM_SNAPSHOT_JS;
-use super::web_driver::Frame;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,76 +12,16 @@ const LAST_FRAME_SECONDS: f64 = 0.1;
 const MS_PER_SECOND: f64 = 1000.0;
 /// The concat image demuxer defaults to 25 fps; use millisecond precision for frame durations.
 const CONCAT_INPUT_FRAMERATE: &str = "1000";
-/// Environment variable that names a Playwright module directory.
-const PLAYWRIGHT_DIR_ENV: &str = "JACANA_PLAYWRIGHT_DIR";
-const SESSION_DRIVER: &str = include_str!("../playwright_session_driver.js");
-/// Browser engines supported by `WebBackend` via Playwright.
-pub const SUPPORTED_ENGINES: &[&str] = &["chromium", "firefox", "webkit"];
+/// The most of what `ffmpeg` says that an error repeats.
+const MAX_STDERR_TAIL_BYTES: usize = 512;
 
-/// Headless Web capture backend powered by Playwright (`chromium`, `firefox`, or `webkit`).
-#[derive(Clone, Debug)]
-pub struct WebBackend {
-    pub browser_engine: String,
-    pub node_bin: PathBuf,
-    pub playwright_module: PathBuf,
-}
-
-/// Where to look for `node` and a Playwright module.
-pub(crate) struct Candidates {
-    pub(crate) nodes: Vec<PathBuf>,
-    pub(crate) modules: Vec<PathBuf>,
-}
-
-impl WebBackend {
-    /// Whether `engine` is a Playwright web engine supported by [`WebBackend`].
-    #[must_use]
-    pub fn is_supported_engine(engine: &str) -> bool {
-        SUPPORTED_ENGINES.contains(&engine)
-    }
-
-    /// The places `node` and Playwright are looked for; `None` without a home directory.
-    pub(crate) fn candidates() -> Option<Candidates> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        Some(Candidates {
-            nodes: vec![
-                PathBuf::from("node"),
-                home.join(".local/share/mise/installs/node/lts/bin/node"),
-            ],
-            modules: std::env::var_os(PLAYWRIGHT_DIR_ENV)
-                .map(PathBuf::from)
-                .into_iter()
-                .collect(),
-        })
-    }
-
-    /// The command that asks `node` for its version, to tell it works.
-    pub(crate) fn node_probe(node: &Path) -> Command {
-        let mut command = Command::new(node);
-        command
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    /// The command that runs the session driver, speaking JSON lines on stdin and stdout.
-    pub(crate) fn driver(&self) -> Command {
-        let mut command = Command::new(&self.node_bin);
-        command
-            .arg("-e")
-            // The driver hands the DOM walker to the page, so the walker comes first.
-            .arg(format!("{DOM_SNAPSHOT_JS}\n{SESSION_DRIVER}"))
-            .env("PW_DIR", &self.playwright_module)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        command
-    }
+/// One recorded frame: its file and when it was shown, in milliseconds.
+pub(crate) struct Frame {
+    pub(crate) file: PathBuf,
+    pub(crate) ms: f64,
 }
 
 /// Turns the frames of a recording into a clip.
-const MAX_STDERR_TAIL_BYTES: usize = 512;
-
 pub(crate) struct Encoder;
 
 impl Encoder {

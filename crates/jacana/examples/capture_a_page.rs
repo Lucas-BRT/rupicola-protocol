@@ -2,12 +2,11 @@
 //! screenshot and turns the clip into a GIF.
 //!
 //! ```sh
-//! JACANA_PLAYWRIGHT_DIR=/path/to/node_modules/playwright \
-//!     cargo run -p jacana --example capture_a_page
+//! cargo run -p jacana --example capture_a_page
 //! ```
 
 use jacana::session::{CaptureError, Environment, Plan, Step, Target, WaitCondition};
-use jacana::{CaptureBackend as _, WebBackend, annotate_png, mp4_to_gif, run_plan};
+use jacana::{annotate_png, installed_browser, mp4_to_gif, run_plan};
 use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
 
@@ -22,9 +21,8 @@ const CLIP_MS: u64 = 500;
 const GIF_WIDTH: u32 = 320;
 
 fn main() -> Result<(), CaptureError> {
-    // The web backend needs Node.js and a Playwright module.
-    let Some(backend) = WebBackend::discover("chromium") else {
-        eprintln!("Playwright not found: set JACANA_PLAYWRIGHT_DIR to its module directory");
+    let Some(backend) = installed_browser() else {
+        eprintln!("no Chromium-family browser and no Firefox found");
         return Ok(());
     };
 
@@ -66,7 +64,7 @@ fn main() -> Result<(), CaptureError> {
         backend.id(),
         serde_json::to_string(&backend.capabilities()).unwrap_or_default()
     );
-    let bundle = run_plan(&backend, &plan, Path::new(OUT))?;
+    let bundle = run_plan(backend.as_ref(), &plan, Path::new(OUT))?;
     for checkpoint in &bundle.checkpoints {
         println!("checkpoint {}: {}", checkpoint.id, checkpoint.png.display());
     }

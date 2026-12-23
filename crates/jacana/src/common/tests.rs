@@ -384,7 +384,6 @@ fn environment_probe_reports_all_known_backends() {
         }
     }
     assert!(report.iter().any(|b| b.id == "web-firefox"));
-    assert!(report.iter().any(|b| b.id == "web-safari"));
     assert!(report.iter().any(|b| b.id == "web-chromium-cdp"));
 }
 
@@ -399,18 +398,6 @@ fn cdp_backend_reports_cdp_id_and_capabilities() {
     assert!(caps.contains(Capability::ColorScheme));
     assert!(caps.contains(Capability::Scale));
     assert!(caps.contains(Capability::FullPage));
-}
-
-#[test]
-fn web_discovery_validates_supported_engines() {
-    use crate::backend::WebBackend;
-
-    assert!(WebBackend::is_supported_engine("chromium"));
-    assert!(WebBackend::is_supported_engine("firefox"));
-    assert!(WebBackend::is_supported_engine("webkit"));
-    assert!(!WebBackend::is_supported_engine("unknown-browser"));
-    assert!(WebBackend::discover("unknown-browser").is_none());
-    assert!(WebBackend::discover_any(&["unknown-browser"]).is_none());
 }
 
 #[test]
