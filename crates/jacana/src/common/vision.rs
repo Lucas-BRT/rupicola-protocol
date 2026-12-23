@@ -1,7 +1,7 @@
 //! `VisionDetector` implementation for [`CommandVisionDetector`].
 
 use crate::backend::CommandVisionDetector;
-use crate::common::runtime::Runtime;
+use crate::common::runtime::{Runtime, WORK_LIMIT};
 use crate::common::traits::VisionDetector;
 use crate::session::CaptureError;
 use jacana_protocol::UiSnapshot;
@@ -14,12 +14,13 @@ impl VisionDetector for CommandVisionDetector {
         viewport: [u32; 2],
         scale: f64,
     ) -> Result<UiSnapshot, CaptureError> {
-        let output = Runtime::output(self.command(png, viewport, scale)).map_err(|e| {
-            CaptureError::environment(format!(
-                "run vision detector '{}': {e}",
-                self.program.display()
-            ))
-        })?;
+        let output = Runtime::output_within(self.command(png, viewport, scale), WORK_LIMIT)
+            .map_err(|e| {
+                CaptureError::environment(format!(
+                    "run vision detector '{}': {e}",
+                    self.program.display()
+                ))
+            })?;
         if !output.status.success() {
             return Err(CaptureError::target(format!(
                 "vision detector '{}' exited with {}: {}",

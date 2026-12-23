@@ -10,7 +10,7 @@ use crate::backend::xvfb::{
     BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
     Screen, XVFB_POLL_MS, XVFB_POLLS,
 };
-use crate::common::runtime::{Child, Runtime};
+use crate::common::runtime::{Child, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, DEFAULT_SCALE,
@@ -274,15 +274,8 @@ impl XvfbSession {
         if let Some(dir) = &self.scratch {
             return Ok(dir.clone());
         }
-        let dir = std::env::temp_dir().join(format!(
-            "jacana-session-{}-{}",
-            std::process::id(),
-            self.screen.display().trim_start_matches(':')
-        ));
-        let _ = Runtime::remove_dir_all(&dir);
-        Runtime::create_dir_all(&dir)
-            .map_err(|e| CaptureError::environment(format!("create {}: {e}", dir.display())))?;
-        let _ = Runtime::set_private(&dir);
+        let dir = Runtime::private_dir()
+            .map_err(|e| CaptureError::environment(format!("create a temporary directory: {e}")))?;
         self.scratch = Some(dir.clone());
         Ok(dir)
     }
@@ -474,7 +467,7 @@ impl CaptureSession for XvfbSession {
         let _ = child.write(b"q");
         child.close_stdin();
         let status = child
-            .wait()
+            .wait_within(WORK_LIMIT)
             .map_err(|e| CaptureError::environment(format!("wait for ffmpeg: {e}")))?;
         if !status.success() {
             return Err(CaptureError::environment(format!(

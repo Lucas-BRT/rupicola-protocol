@@ -15,7 +15,7 @@ use crate::backend::web_driver::Frame;
 #[cfg(not(unix))]
 use crate::common::cdp_ws::{WsClient, wait_for_devtools_url};
 use crate::common::keys::{KeyPress, SHIFT};
-use crate::common::runtime::{Child, ReadMessage, Runtime};
+use crate::common::runtime::{Child, ReadMessage, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, ClipTelemetry,
@@ -885,8 +885,7 @@ impl CdpSession {
             "Emulation.setFocusEmulationEnabled",
             json!({ "enabled": true }),
         );
-        Runtime::sleep(environment.warmup_ms);
-        Ok(())
+        self.wait_ms(environment.warmup_ms)
     }
 
     fn apply_environment(&mut self, environment: &Environment) -> Result<(), CaptureError> {
@@ -965,12 +964,9 @@ impl CdpSession {
         Ok(DomTree::finish(tree))
     }
 
-    /// Waits while servicing CDP so screencast frames are acknowledged immediately on arrival.
+    /// Waits while servicing CDP: requests of the page that wait for the network policy's
+    /// decision go on, and screencast frames are acknowledged as they arrive.
     fn wait_ms(&mut self, ms: u64) -> Result<(), CaptureError> {
-        if self.recording.is_none() {
-            Runtime::sleep(ms);
-            return Ok(());
-        }
         let deadline = Instant::now() + Duration::from_millis(ms);
         loop {
             let now = Instant::now();
@@ -997,7 +993,7 @@ impl CdpSession {
     fn encode(frames: &[Frame], end_ms: f64, mp4: &Path, list: &Path) -> Result<(), CaptureError> {
         Runtime::write(list, Encoder::frame_list(frames, Some(end_ms)).as_bytes())
             .map_err(|e| CaptureError::environment(format!("write the frame list: {e}")))?;
-        let output = Runtime::output(Encoder::command(list, mp4))
+        let output = Runtime::output_within(Encoder::command(list, mp4), WORK_LIMIT)
             .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
         if output.status.success() {
             Ok(())

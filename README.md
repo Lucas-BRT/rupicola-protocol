@@ -263,6 +263,7 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 - Capabilities are finer: `Capability` gained `Widgets`, `Hover`, `Keyboard`, `Touch`, `Waits` and `Marks`, and the X11, Wayland and Android backends no longer declare `Actions`, most of which they refused halfway through a plan. Such a plan is now refused before it starts.
 - `AndroidAdbBackend` launches its target and stops it at the end; it used to ignore it. An empty command keeps the old behaviour. Coordinates are always logical units; they used to be pixels until a tree had been read. Build it with `..AndroidAdbBackend::default()`: it has a new `adb` field.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
+- An external program that hangs ends the capture with an error: after a minute for small tools, after 15 minutes for encoding a clip or running a vision model.
 
 ## Upgrading from 0.2.0
 

@@ -2,13 +2,87 @@
 
 use crate::backend::tool::Tool;
 use crate::session::CaptureError;
-use std::io::{self, BufRead, BufReader, Write as _};
+use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Longest a tool that answers a question or does one small thing may run.
+pub(crate) const TOOL_LIMIT: Duration = Duration::from_mins(1);
+/// Longest a program that works through a whole clip, or runs a model, may run.
+pub(crate) const WORK_LIMIT: Duration = Duration::from_mins(15);
+/// Longest pause between two looks at a process that has to end.
+const EXIT_POLL_MAX: Duration = Duration::from_millis(10);
+/// Longest wait for the rest of the output of a process that ended. Something it started may
+/// hold the pipe open for good.
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+/// Names tried for a private directory before giving up.
+const PRIVATE_DIR_TRIES: u32 = 16;
+
+/// Waits for `child` to end, and kills it when `limit` passes first.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::TimedOut`] when it had to be killed.
+fn wait_within(child: &mut std::process::Child, limit: Duration) -> io::Result<ExitStatus> {
+    let deadline = Instant::now() + limit;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("stopped because it did not end within {limit:?}"),
+            ));
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(EXIT_POLL_MAX);
+    }
+}
+
+/// Collects what a process writes to a pipe, on a thread of its own.
+struct Drain {
+    data: Arc<Mutex<Vec<u8>>>,
+    ended: Receiver<()>,
+}
+
+impl Drain {
+    fn start(pipe: Option<impl Read + Send + 'static>) -> Self {
+        let data = Arc::new(Mutex::new(Vec::new()));
+        let (end, ended) = mpsc::channel::<()>();
+        if let Some(mut pipe) = pipe {
+            let data = Arc::clone(&data);
+            thread::spawn(move || {
+                // Dropped when the pipe ends, which is what tells the other side.
+                let _end = end;
+                let mut chunk = [0; 16 * 1024];
+                while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                    data.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(&chunk[..read]);
+                }
+            });
+        }
+        Self { data, ended }
+    }
+
+    /// What arrived, once the pipe ended or `deadline` passed.
+    fn finish(self, deadline: Instant) -> Vec<u8> {
+        let _ = self
+            .ended
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        std::mem::take(&mut *self.data.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
 
 /// What a reader thread hands over: a message, the end of the stream, or a read error.
 type Delivery = io::Result<Option<Vec<u8>>>;
@@ -49,8 +123,9 @@ impl Child {
         let _ = self.inner.wait();
     }
 
-    pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.inner.wait()
+    /// Waits for the process to end, and kills it when `limit` passes first.
+    pub(crate) fn wait_within(&mut self, limit: Duration) -> io::Result<ExitStatus> {
+        wait_within(&mut self.inner, limit)
     }
 
     /// The process's id.
@@ -82,20 +157,6 @@ impl Child {
     /// Closes the process's stdin.
     pub(crate) fn close_stdin(&mut self) {
         self.stdin = None;
-    }
-
-    /// Reads what the process wrote up to the next `delimiter`, without it; `None` at the end
-    /// of the stream.
-    #[allow(dead_code)]
-    pub(crate) fn read_message(&mut self, delimiter: u8) -> io::Result<Option<Vec<u8>>> {
-        if let Some(pump) = &self.pump {
-            return pump.recv().unwrap_or(Ok(None));
-        }
-        let stdout = self
-            .stdout
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        read_delimited(stdout, delimiter)
     }
 
     /// Reads one `delimiter`-terminated message, returning [`ReadMessage::Timeout`] if `timeout`
@@ -136,16 +197,6 @@ impl Child {
             Err(RecvTimeoutError::Timeout) => Ok(ReadMessage::Timeout),
         }
     }
-
-    /// Reads one line from the process's stdout; `None` at the end of the stream.
-    pub(crate) fn read_line(&mut self) -> io::Result<Option<String>> {
-        let stdout = self
-            .stdout
-            .as_mut()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        let mut line = String::new();
-        Ok((stdout.read_line(&mut line)? > 0).then_some(line))
-    }
 }
 
 impl Drop for Child {
@@ -168,12 +219,37 @@ impl Runtime {
         })
     }
 
-    pub(crate) fn status(mut command: Command) -> io::Result<ExitStatus> {
-        command.status()
+    /// Runs `command`, for as long as [`TOOL_LIMIT`]; returns how it ended.
+    pub(crate) fn status(command: Command) -> io::Result<ExitStatus> {
+        Self::status_within(command, TOOL_LIMIT)
     }
 
-    pub(crate) fn output(mut command: Command) -> io::Result<Output> {
-        command.output()
+    pub(crate) fn status_within(mut command: Command, limit: Duration) -> io::Result<ExitStatus> {
+        // The program must not take what is meant for the one that runs the capture.
+        let mut child = command.stdin(Stdio::null()).spawn()?;
+        wait_within(&mut child, limit)
+    }
+
+    /// Runs `command`, for as long as [`TOOL_LIMIT`]; returns what it wrote.
+    pub(crate) fn output(command: Command) -> io::Result<Output> {
+        Self::output_within(command, TOOL_LIMIT)
+    }
+
+    pub(crate) fn output_within(mut command: Command, limit: Duration) -> io::Result<Output> {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = Drain::start(child.stdout.take());
+        let stderr = Drain::start(child.stderr.take());
+        let status = wait_within(&mut child, limit)?;
+        let deadline = Instant::now() + DRAIN_GRACE;
+        Ok(Output {
+            status,
+            stdout: stdout.finish(deadline),
+            stderr: stderr.finish(deadline),
+        })
     }
 
     pub(crate) fn sleep(ms: u64) {
@@ -182,12 +258,12 @@ impl Runtime {
 
     /// Whether `tool` is on `PATH`.
     pub(crate) fn is_available(tool: Tool<'_>) -> bool {
-        tool.probe().status().is_ok_and(|status| status.success())
+        Self::status(tool.probe()).is_ok_and(|status| status.success())
     }
 
     /// Resolves `tool` on `PATH` when available.
     pub(crate) fn resolve_tool(tool: Tool<'_>) -> Option<std::path::PathBuf> {
-        let output = tool.locate().output().ok()?;
+        let output = Self::output(tool.locate()).ok()?;
         if !output.status.success() {
             return None;
         }
@@ -263,6 +339,32 @@ impl Runtime {
             .filter_map(Result::ok)
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect()
+    }
+
+    /// A new directory for temporary files that only its owner can open.
+    ///
+    /// Everyone can write where it goes, so a directory that is already there may be someone
+    /// else's and is never used.
+    #[cfg(unix)]
+    pub(crate) fn private_dir() -> io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        for _ in 0..PRIVATE_DIR_TRIES {
+            let nanos = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.subsec_nanos());
+            let dir = std::env::temp_dir().join(format!(
+                "jacana-{}-{}-{nanos:x}",
+                std::process::id(),
+                COUNT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+                Ok(()) => return Ok(dir),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
     }
 
     /// Restricts `path` to its owner (mode 0700 on Unix).
@@ -386,6 +488,58 @@ mod tests {
             child.read_message_timeout(0, wait).unwrap(),
             ReadMessage::Eof
         ));
-        assert_eq!(child.read_message(0).unwrap(), None);
+    }
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    const SHORT: Duration = Duration::from_millis(200);
+    /// Far less than the scripts below would take.
+    const PROMPT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_program_that_hangs_is_stopped_at_its_limit() {
+        for run in [
+            |command| Runtime::output_within(command, SHORT).map(|_| ()),
+            |command| Runtime::status_within(command, SHORT).map(|_| ()),
+        ] {
+            let started = Instant::now();
+            let error = run(shell("exec sleep 60")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+            assert!(started.elapsed() < PROMPT);
+        }
+    }
+
+    #[test]
+    fn output_larger_than_a_pipe_arrives_whole() {
+        let output = Runtime::output(shell("head -c 3000000 /dev/zero; echo no >&2")).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 3_000_000);
+        assert_eq!(output.stderr, b"no\n");
+    }
+
+    #[test]
+    fn a_process_left_behind_does_not_hold_the_output_back() {
+        let started = Instant::now();
+        let output = Runtime::output(shell("echo done; sleep 60 & echo $! >&2")).unwrap();
+        assert_eq!(output.stdout, b"done\n");
+        assert!(started.elapsed() < PROMPT);
+        let left = String::from_utf8(output.stderr).unwrap();
+        let _ = Command::new("kill").arg(left.trim()).status();
+    }
+
+    #[test]
+    fn private_directories_are_new_and_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let [one, two] = [0; 2].map(|_| Runtime::private_dir().unwrap());
+        assert_ne!(one, two);
+        for dir in [one, two] {
+            let mode = dir.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 }

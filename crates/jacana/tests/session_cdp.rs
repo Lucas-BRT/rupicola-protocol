@@ -147,6 +147,93 @@ fn serve_page(html: &'static str) -> (String, std::thread::JoinHandle<()>) {
     serve_pages(vec![("/", html)])
 }
 
+/// Asks for something while the plan waits, and says whether it came during the wait.
+const FETCH_DURING_DELAY_HTML: &str = r#"<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Fetch during a delay</title></head>
+<body>
+  <p id="data">none</p><p id="private">none</p>
+  <script>
+    const report = (id, text) => { document.getElementById(id).textContent = text; };
+    setTimeout(() => {
+      const asked = performance.now();
+      const speed = () => (performance.now() - asked < 1000 ? "at once" : "late");
+      fetch("/data").then(() => report("data", `data ${speed()}`));
+      fetch("http://127.0.0.1:9/").catch(() => report("private", `refused ${speed()}`));
+    }, 100);
+  </script>
+</body>
+</html>"#;
+
+/// The network policy decides on each request of the page, also while the plan only waits.
+#[cfg(unix)]
+#[test]
+fn cdp_answers_requests_of_the_page_during_a_delay() {
+    /// Public, so the policy lets it through; the proxy keeps it on this machine.
+    const PUBLIC_URL: &str = "http://1.1.1.1/";
+    /// Longer than the second the page calls late.
+    const DELAY_MS: u64 = 2_000;
+
+    let Some(mut backend) = browser() else {
+        return;
+    };
+    let (url, _srv) = serve_pages(vec![("/", FETCH_DURING_DELAY_HTML), ("/data", "data")]);
+    let out = std::env::temp_dir().join("jacana-cdp-delay-test");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    // Copied, not written: running a file this process has open for writing fails.
+    let browser = out.join("browser");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/proxied_browser.sh"
+        ),
+        &browser,
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &browser,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        out.join("browser.conf"),
+        format!(
+            "browser='{}'\nproxy='{}'\n",
+            backend.browser_bin.display(),
+            url.trim_end_matches('/')
+        ),
+    )
+    .unwrap();
+    backend.browser_bin = browser;
+
+    let mut environment = Environment::new([800, VIEWPORT_HEIGHT]);
+    environment.warmup_ms = 0;
+    environment.network_policy = NetworkPolicy::PublicOnly;
+    let shows = |text: &str| Step::Wait {
+        condition: WaitCondition::Text {
+            text: text.to_owned(),
+        },
+    };
+    let plan = Plan {
+        target: Target {
+            command: PUBLIC_URL.to_owned(),
+            args: Vec::new(),
+        },
+        environment,
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Delay { ms: DELAY_MS },
+            },
+            shows("data at once"),
+            shows("refused at once"),
+        ],
+        allow_degraded: false,
+    };
+    run_plan(&backend, &plan, &out.join("capture")).unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -161,6 +248,11 @@ fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread
                 .next()
                 .and_then(|line| line.split_whitespace().nth(1))
                 .unwrap_or("/");
+            // A proxy is asked for the whole URL.
+            let path = path
+                .strip_prefix("http://")
+                .and_then(|rest| rest.find('/').map(|at| &rest[at..]))
+                .unwrap_or(path);
             let html = pages
                 .iter()
                 .find_map(|(route, body)| (*route == path).then_some(*body))

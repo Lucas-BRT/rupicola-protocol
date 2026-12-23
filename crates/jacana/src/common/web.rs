@@ -5,7 +5,7 @@ use crate::backend::artifacts::Artifacts;
 use crate::backend::messages::{DRIVER_EXITED, DRIVER_NO_PIPES, NO_FRAMES};
 use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
 use crate::backend::web_driver::{DriverReply, DriverRequest, Frame};
-use crate::common::runtime::{Child, Runtime};
+use crate::common::runtime::{Child, ReadMessage, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment,
@@ -13,7 +13,7 @@ use crate::session::{
 };
 use jacana_protocol::UiAction;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 impl WebBackend {
     /// Auto-discovers `node` and a local `playwright` module installation for `browser_engine`.
@@ -105,6 +105,10 @@ impl CaptureBackend for WebBackend {
             child,
             artifacts: Artifacts::new(out),
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
+            step_limit: DRIVER_GRACE
+                + Duration::from_millis(
+                    environment.timeout_ms.unwrap_or(0) + environment.settle_ms.unwrap_or(0),
+                ),
             effective_environment: EffectiveEnvironment {
                 backend: self.id().to_owned(),
                 renderer: Some(self.browser_engine.clone()),
@@ -119,12 +123,20 @@ impl CaptureBackend for WebBackend {
     }
 }
 
+/// What ends a message of the driver.
+const LINE_END: u8 = b'\n';
+/// Longest the driver may take over a step on top of the step's own limit: it has limits of its
+/// own, so this is only for one that hangs.
+const DRIVER_GRACE: Duration = Duration::from_mins(1);
+
 /// A browser page driven through a long-lived Playwright process.
 struct WebSession {
     child: Child,
     artifacts: Artifacts,
     /// Whether the plan wants the DOM tree with each screenshot.
     tree: bool,
+    /// Longest the driver may take to answer, pauses the plan asks for aside.
+    step_limit: Duration,
     effective_environment: EffectiveEnvironment,
 }
 
@@ -137,12 +149,23 @@ impl WebSession {
         self.child
             .write(&line)
             .map_err(|e| CaptureError::environment(format!("write to the driver: {e}")))?;
-        let reply = self
+        let limit = self.step_limit + request.pause();
+        let reply = match self
             .child
-            .read_line()
+            .read_message_timeout(LINE_END, limit)
             .map_err(|e| CaptureError::environment(format!("read from the driver: {e}")))?
-            .ok_or_else(|| CaptureError::environment(DRIVER_EXITED))?;
-        DriverReply::from_line(&reply)
+        {
+            ReadMessage::Message(line) => line,
+            ReadMessage::Eof => return Err(CaptureError::environment(DRIVER_EXITED)),
+            ReadMessage::Timeout => {
+                // Its answer would pass for the one to the next request.
+                self.child.kill();
+                return Err(CaptureError::target(format!(
+                    "timed out after {limit:?} waiting for the browser driver"
+                )));
+            }
+        };
+        DriverReply::from_line(&String::from_utf8_lossy(&reply))
             .map_err(|e| CaptureError::environment(format!("read from the driver: {e}")))?
             .into_result()
     }
@@ -180,7 +203,7 @@ impl WebSession {
     fn encode(frames: &[Frame], mp4: &Path, list: &Path) -> Result<(), CaptureError> {
         Runtime::write(list, Encoder::frame_list(frames, None).as_bytes())
             .map_err(|e| CaptureError::environment(format!("write the frame list: {e}")))?;
-        let output = Runtime::output(Encoder::command(list, mp4))
+        let output = Runtime::output_within(Encoder::command(list, mp4), WORK_LIMIT)
             .map_err(|e| CaptureError::environment(format!("run ffmpeg: {e}")))?;
         if output.status.success() {
             Ok(())

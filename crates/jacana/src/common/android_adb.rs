@@ -7,7 +7,7 @@ use crate::backend::artifacts::Artifacts;
 use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
 use crate::backend::tool::Tool;
 use crate::backend::tree_query;
-use crate::common::runtime::{Child, Runtime};
+use crate::common::runtime::{Child, Runtime, TOOL_LIMIT, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment,
@@ -429,9 +429,10 @@ impl CaptureSession for AndroidSession {
         // Fails when the recording already reached the longest the device allows; the file is
         // there all the same.
         let _ = Runtime::status(self.backend.stop_record());
-        let _ = child.wait();
+        let _ = child.wait_within(TOOL_LIMIT);
         Runtime::sleep(RECORDING_FLUSH_MS);
-        let pulled = Runtime::status(self.backend.pull(&mp4)).is_ok_and(|status| status.success());
+        let pulled = Runtime::status_within(self.backend.pull(&mp4), WORK_LIMIT)
+            .is_ok_and(|status| status.success());
         let _ = Runtime::status(self.backend.remove());
         if pulled && Runtime::exists(&mp4) {
             Ok(Clip {

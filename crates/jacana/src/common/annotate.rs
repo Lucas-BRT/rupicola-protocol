@@ -3,7 +3,7 @@
 use crate::backend::annotate::{
     Ffmpeg, GIF_FAILED, PNG_FAILED, RUN_FAILED, RUN_GIF_FAILED, SOM_FAILED, VIDEO_FAILED,
 };
-use crate::common::runtime::Runtime;
+use crate::common::runtime::{Runtime, WORK_LIMIT};
 use jacana_protocol::{AnnotationBox, SomIndex, UiSnapshot};
 use std::path::Path;
 
@@ -20,7 +20,11 @@ pub fn annotate_png(
     scale_factor: f64,
 ) -> Result<(), String> {
     let command = Ffmpeg::annotate_png(input_png, output_png, boxes, scale_factor)?;
-    Ffmpeg::outcome(Runtime::status(command), RUN_FAILED, PNG_FAILED)
+    Ffmpeg::outcome(
+        Runtime::status_within(command, WORK_LIMIT),
+        RUN_FAILED,
+        PNG_FAILED,
+    )
 }
 
 /// Renders Set-of-Mark boxes and 1-based numeric badges for every interactive widget in
@@ -42,12 +46,22 @@ pub fn annotate_som_png(
     let space = snapshot.coordinate_space;
     let scale = snapshot.effective_scale();
     let labeled = Ffmpeg::annotate_som(input_png, output_png, &index.marks, space, scale, true)?;
-    if Ffmpeg::outcome(Runtime::status(labeled), RUN_FAILED, SOM_FAILED).is_ok() {
+    if Ffmpeg::outcome(
+        Runtime::status_within(labeled, WORK_LIMIT),
+        RUN_FAILED,
+        SOM_FAILED,
+    )
+    .is_ok()
+    {
         return Ok(index);
     }
     let boxes_only =
         Ffmpeg::annotate_som(input_png, output_png, &index.marks, space, scale, false)?;
-    Ffmpeg::outcome(Runtime::status(boxes_only), RUN_FAILED, SOM_FAILED)?;
+    Ffmpeg::outcome(
+        Runtime::status_within(boxes_only, WORK_LIMIT),
+        RUN_FAILED,
+        SOM_FAILED,
+    )?;
     Ok(index)
 }
 
@@ -64,7 +78,11 @@ pub fn annotate_video(
     scale_factor: f64,
 ) -> Result<(), String> {
     let command = Ffmpeg::annotate_video(input_mp4, output_mp4, boxes, scale_factor)?;
-    Ffmpeg::outcome(Runtime::status(command), RUN_FAILED, VIDEO_FAILED)
+    Ffmpeg::outcome(
+        Runtime::status_within(command, WORK_LIMIT),
+        RUN_FAILED,
+        VIDEO_FAILED,
+    )
 }
 
 /// Converts an MP4 walkthrough into an inline-friendly animated GIF for docs/READMEs.
@@ -74,5 +92,9 @@ pub fn annotate_video(
 /// Returns an error if `ffmpeg` is missing or GIF conversion fails.
 pub fn mp4_to_gif(input_mp4: &Path, output_gif: &Path, max_width: u32) -> Result<(), String> {
     let command = Ffmpeg::gif(input_mp4, output_gif, max_width);
-    Ffmpeg::outcome(Runtime::status(command), RUN_GIF_FAILED, GIF_FAILED)
+    Ffmpeg::outcome(
+        Runtime::status_within(command, WORK_LIMIT),
+        RUN_GIF_FAILED,
+        GIF_FAILED,
+    )
 }

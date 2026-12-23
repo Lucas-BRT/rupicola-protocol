@@ -6,6 +6,7 @@ use crate::session::{
 use jacana_protocol::{UiAction, UiSnapshot};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A command for `playwright_session_driver.js`, one JSON line each.
 #[derive(Serialize)]
@@ -69,6 +70,20 @@ pub(crate) struct DriverReply {
 const DRIVER_FAILED: &str = "the driver failed";
 
 impl<'a> DriverRequest<'a> {
+    /// The pauses the plan asked for that this request includes.
+    pub(crate) fn pause(&self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Launch { warmup_ms, .. } => *warmup_ms,
+            Self::Perform {
+                action: UiAction::WaitMs { ms },
+            }
+            | Self::Wait {
+                condition: WaitCondition::Delay { ms },
+            } => *ms,
+            _ => 0,
+        })
+    }
+
     /// The command that opens `target` in `environment` with the backend's browser.
     pub(crate) fn launch(
         backend: &'a WebBackend,
