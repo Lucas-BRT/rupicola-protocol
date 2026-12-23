@@ -3,10 +3,15 @@
 
 mod support;
 
-use jacana::session::{Environment, ErrorClass, Plan, Step, Target, WaitCondition};
+#[cfg(unix)]
+use jacana::session::{Plan, Step, WaitCondition};
 use jacana::{
-    AndroidAdbBackend, CaptureBackend, annotate_png, annotate_som_png, annotate_video, run_plan,
+    AndroidAdbBackend, CaptureBackend,
+    session::{Environment, ErrorClass, Target},
 };
+#[cfg(unix)]
+use jacana::{annotate_png, annotate_som_png, annotate_video, run_plan};
+#[cfg(unix)]
 use jacana_protocol::{
     AnnotationBox, AnnotationShape, AnnotationStyle, CoordinateSpace, PROTOCOL_VERSION, Rect,
     SnapshotSource, ToolkitKind, UiSnapshot, WidgetKind, WidgetNode, WidgetState,
@@ -14,9 +19,8 @@ use jacana_protocol::{
 use std::fs;
 
 const VIEWPORT: [u32; 2] = [320, 240];
-const WARMUP_MS: u64 = 100;
-/// Display number of the annotation test; distinct from every other test.
 #[cfg(unix)]
+const WARMUP_MS: u64 = 100;
 /// Pause that gives the clip some length.
 #[cfg(unix)]
 const CLIP_MS: u64 = 600;

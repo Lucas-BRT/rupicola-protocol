@@ -38,6 +38,10 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # The workspace always builds jacana with ffmpeg on; this is the build without it.
       - run: cargo clippy --locked -p jacana --lib -- -D warnings
+      - name: Lint for Windows
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo clippy --locked --target x86_64-pc-windows-msvc -p jacana -p jacana-protocol --all-targets --features jacana/ffmpeg -- -D warnings
       - run: cargo doc --locked -p jacana -p jacana-protocol --no-deps --features jacana/ffmpeg
         env:
           RUSTDOCFLAGS: -D warnings

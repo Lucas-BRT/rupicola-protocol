@@ -4,13 +4,12 @@ use crate::backend::tool::Tool;
 use crate::session::CaptureError;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// Longest a tool that answers a question or does one small thing may run.
 pub(crate) const TOOL_LIMIT: Duration = Duration::from_mins(1);
@@ -22,6 +21,7 @@ const EXIT_POLL_MAX: Duration = Duration::from_millis(10);
 /// hold the pipe open for good.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 /// Names tried for a private directory before giving up.
+#[cfg(unix)]
 const PRIVATE_DIR_TRIES: u32 = 16;
 
 /// Waits for `child` to end, and kills it when `limit` passes first.
@@ -346,8 +346,10 @@ impl Runtime {
     /// Everyone can write where it goes, so a directory that is already there may be someone
     /// else's and is never used.
     #[cfg(unix)]
-    pub(crate) fn private_dir() -> io::Result<PathBuf> {
+    pub(crate) fn private_dir() -> io::Result<std::path::PathBuf> {
         use std::os::unix::fs::DirBuilderExt as _;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::SystemTime;
         static COUNT: AtomicU32 = AtomicU32::new(0);
         for _ in 0..PRIVATE_DIR_TRIES {
             let nanos = SystemTime::now()
@@ -367,18 +369,11 @@ impl Runtime {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
-    /// Restricts `path` to its owner (mode 0700 on Unix).
+    /// Restricts `path` to its owner (mode 0700).
+    #[cfg(unix)]
     pub(crate) fn set_private(path: &Path) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = path;
-            Ok(())
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
     }
 
     /// A new file at `path`, as the stdout or stderr of a process.

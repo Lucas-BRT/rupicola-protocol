@@ -3,7 +3,7 @@
 
 mod support;
 
-use jacana::session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition};
+use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
 use jacana::{CaptureBackend, run_plan};
 use jacana_protocol::UiAction;
 use std::path::Path;
@@ -290,6 +290,7 @@ fn linux_wayland() {
 /// The probe describes the backends that exist, so it may not promise anything else.
 #[test]
 fn the_probe_and_the_backends_agree() {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has more backends"))]
     let mut backends: Vec<Box<dyn CaptureBackend>> = vec![
         Box::new(jacana::CdpBackend::new("chromium")),
         Box::new(jacana::AndroidAdbBackend::default()),
@@ -318,7 +319,7 @@ fn the_probe_and_the_backends_agree() {
 mod android {
     use super::*;
     use jacana::AndroidAdbBackend;
-    use jacana::session::ErrorClass;
+    use jacana::session::{ErrorClass, UiTreeMode};
     use std::fs;
     use std::path::PathBuf;
 

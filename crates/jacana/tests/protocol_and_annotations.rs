@@ -7,9 +7,7 @@ use jacana_protocol::{
 #[cfg(unix)]
 use jacana_protocol::{ProtocolRequest, ProtocolResponse, UnixProtocolClient, serve_once_unix};
 #[cfg(unix)]
-use std::fs;
-use std::thread;
-use std::time::Duration;
+use std::{fs, thread, time::Duration};
 
 #[test]
 fn temporal_annotation_box_interpolates_keyframes_and_normalizes_percent() {

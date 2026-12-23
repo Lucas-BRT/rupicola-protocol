@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 #[path = "support/hello_world.rs"]
 mod examples_common;
 
@@ -6,11 +8,9 @@ use jacana_protocol::{
     write_ndjson,
 };
 use std::io::BufReader;
-#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::thread;
 
-#[cfg(unix)]
 fn verify_hello_world_example(
     app_id: &str,
     toolkit: &ToolkitKind,
@@ -76,7 +76,6 @@ fn verify_hello_world_example(
     app_thread.join().unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn hello_world_linux_iced() {
     verify_hello_world_example(
@@ -87,7 +86,6 @@ fn hello_world_linux_iced() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn hello_world_linux_gtk4() {
     verify_hello_world_example(
@@ -98,7 +96,6 @@ fn hello_world_linux_gtk4() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn hello_world_linux_libcosmic() {
     verify_hello_world_example(
@@ -109,7 +106,6 @@ fn hello_world_linux_libcosmic() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn hello_world_web_html_and_react() {
     verify_hello_world_example(

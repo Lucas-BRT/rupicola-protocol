@@ -148,6 +148,7 @@ fn serve_page(html: &'static str) -> (String, std::thread::JoinHandle<()>) {
 }
 
 /// Asks for something while the plan waits, and says whether it came during the wait.
+#[cfg(unix)]
 const FETCH_DURING_DELAY_HTML: &str = r#"<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Fetch during a delay</title></head>
