@@ -575,6 +575,9 @@ fn keeps_recording_compositor_frames_while_waiting_for_text(backend: &dyn Captur
     // Firefox has no stream of frames, and takes longer to make each.
     let (least_frames, longest_gap) = if backend.id() == "web-firefox" {
         (25, 150.0)
+    } else if cfg!(target_os = "macos") {
+        // The runner, a virtual machine without a GPU, renders about 17 frames a second.
+        (15, 250.0)
     } else {
         (40, 80.0)
     };
