@@ -236,6 +236,8 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 
 ## Capture Backends (`jacana`)
 
+macOS applications, Safari and iOS are planned: see the [roadmap](docs/roadmap.md).
+
 | Backend | Target | Requirements | Capabilities |
 | :--- | :--- | :--- | :--- |
 | `CdpBackend` | Web, in Chromium, Chrome, Edge, Brave or Vivaldi | the browser, `ffmpeg` for clips | `actions`, `touch`, `waits`, `ui-tree`, `marks`, `video`, `color-scheme`, `scale`, `full-page` |
