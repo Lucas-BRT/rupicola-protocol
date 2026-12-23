@@ -51,7 +51,7 @@ impl cosmic::Application for App {
     type Executor = executor::Default;
     type Flags = ();
     type Message = Message;
-    const APP_ID: &'static str = "org.rupicola.ProjectWorkspace";
+    const APP_ID: &'static str = "org.jacana.ProjectWorkspace";
     fn core(&self) -> &Core {
         &self.core
     }
@@ -407,7 +407,7 @@ impl App {
                 std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
             })
             .ok_or("No data directory")?;
-        Ok(base.join("rupicola-examples/cosmic-workspace.json"))
+        Ok(base.join("jacana-examples/cosmic-workspace.json"))
     }
     fn persist(&self) -> Result<(), String> {
         let path = Self::path()?;

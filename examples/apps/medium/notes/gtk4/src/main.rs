@@ -403,7 +403,7 @@ unsafe extern "C" fn on_activate(app: *mut c_void, _user_data: *mut c_void) {
 fn main() {
     unsafe {
         let app = gtk_application_new(
-            c("dev.rupicola.example.Gtk4Notes").as_ptr(),
+            c("dev.jacana.example.Gtk4Notes").as_ptr(),
             G_APPLICATION_NON_UNIQUE,
         );
         g_signal_connect_data(

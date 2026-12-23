@@ -1,6 +1,6 @@
 # Project workspace — ICED
 
-Native project workspace with overview, projects and settings pages. Add, edit, search, filter and delete projects; adjust progress, change list density and switch themes. Projects and settings are saved under `XDG_DATA_HOME/rupicola-examples` (or `~/.local/share/rupicola-examples`). No protocol instrumentation is embedded. This exercises selected widgets, not the full framework catalogue.
+Native project workspace with overview, projects and settings pages. Add, edit, search, filter and delete projects; adjust progress, change list density and switch themes. Projects and settings are saved under `XDG_DATA_HOME/jacana-examples` (or `~/.local/share/jacana-examples`). No protocol instrumentation is embedded. This exercises selected widgets, not the full framework catalogue.
 
 ## Dependencies and execution
 

@@ -1,6 +1,6 @@
 mod common;
 
-use rupicola_protocol::ToolkitKind;
+use jacana_protocol::ToolkitKind;
 
 fn main() {
     common::run_example_cli(

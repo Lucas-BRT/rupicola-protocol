@@ -1,6 +1,6 @@
 # HTML counter
 
-A real, standalone HTML counter with increment and reset controls. No Rupicola code is embedded.
+A real, standalone HTML counter with increment and reset controls. No Jacana code is embedded.
 
 ## Dependencies and execution
 

@@ -1,12 +1,12 @@
 [workspace]
-members = ["crates/rupicola-protocol", "crates/rupicola-capture", "tools/example-capture"]
-default-members = ["crates/rupicola-protocol", "crates/rupicola-capture", "tools/example-capture"]
+members = ["crates/jacana-protocol", "crates/jacana", "tools/example-capture"]
+default-members = ["crates/jacana-protocol", "crates/jacana", "tools/example-capture"]
 exclude = ["examples/apps/medium/notes/gtk4"]
 resolver = "2"
 
 [workspace.dependencies]
-rupicola-protocol = { path = "crates/rupicola-protocol" }
-rupicola-capture = { path = "crates/rupicola-capture" }
+jacana-protocol = { path = "crates/jacana-protocol" }
+jacana = { path = "crates/jacana" }
 async-trait = "=0.1.92"
 maybe-async-cfg = "=0.2.5"
 serde = { version = "=1.0.229", features = ["derive"] }

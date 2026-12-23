@@ -33,7 +33,7 @@ jobs:
         run: cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: rupicola-protocol
+          shared-key: jacana-protocol
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -53,7 +53,7 @@ jobs:
         run: cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: rupicola-protocol
+          shared-key: jacana-protocol
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: nextest@0.9.152
@@ -70,9 +70,9 @@ jobs:
         run: |
           $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path $chrome)) { throw "Chrome not found at $chrome" }
-          "RUPICOLA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "JACANA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: cargo nextest run --locked --workspace
         env:
           # A missing browser or media tool fails the CDP tests instead of skipping them.
-          RUPICOLA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
-          RUPICOLA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
+          JACANA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
+          JACANA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}

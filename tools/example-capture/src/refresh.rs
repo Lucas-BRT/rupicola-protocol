@@ -1,14 +1,14 @@
 //! Regenerates all visual media (clean & annotated PNG, MP4, and inline GIF)
 //! for `examples/apps/{crud-tasks,pomodoro-timer,unit-calculator,gtk4-notes}`
-//! using `rupicola-capture` directly.
+//! using `jacana` directly.
 
 use crate::media::Walkthrough;
 use crate::support::serve_dir;
-use rupicola_capture::session::{Environment, Target};
+use jacana::session::{Environment, Target};
 #[cfg(unix)]
-use rupicola_capture::sync::LinuxX11Backend;
-use rupicola_capture::sync::{WebBackend, WebDiscovery as _};
-use rupicola_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
+use jacana::sync::LinuxX11Backend;
+use jacana::sync::{WebBackend, WebDiscovery as _};
+use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Command;
@@ -169,7 +169,7 @@ fn capture_unit_calculator(web: &WebBackend, root: &Path) {
 
 #[cfg(unix)]
 fn capture_gtk4_app(root: &Path) {
-    let target_dir = std::env::temp_dir().join("rupicola-refresh-gtk4");
+    let target_dir = std::env::temp_dir().join("jacana-refresh-gtk4");
     let build = Command::new("cargo")
         .args(["build", "--offline", "--quiet", "--manifest-path"])
         .arg(root.join("examples/apps/medium/notes/gtk4/Cargo.toml"))

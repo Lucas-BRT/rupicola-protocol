@@ -1,7 +1,7 @@
 # Unit Calculator (`examples/apps/medium/unit-calculator/html`)
 
 
-Classic calculator + unit converter (`px ↔ rem` and `°C ↔ °F`) demonstrating keypad grid layout, monospace display, expression evaluation, and operation history without any Rupicola instrumentation in the app source.
+Classic calculator + unit converter (`px ↔ rem` and `°C ↔ °F`) demonstrating keypad grid layout, monospace display, expression evaluation, and operation history without any Jacana instrumentation in the app source.
 
 ## How to run
 

@@ -1,6 +1,6 @@
 # Project workspace — HTML
 
-A multi-page-style project workspace using native HTML, CSS and JavaScript. Includes navigation, search and status filtering, create/edit/delete dialogs, progress controls, settings, theme switching, local persistence and responsive layout. No Rupicola code is embedded.
+A multi-page-style project workspace using native HTML, CSS and JavaScript. Includes navigation, search and status filtering, create/edit/delete dialogs, progress controls, settings, theme switching, local persistence and responsive layout. No Jacana code is embedded.
 
 ## Dependencies and execution
 
@@ -14,4 +14,4 @@ This exercises a range of native HTML elements; it is not a complete catalogue o
 
 ![Workspace walkthrough](media/walkthrough.gif)
 
-To regenerate, run `cargo run -p example-capture -- workspace --framework html` from the repository root. The tool serves the page and writes to this directory’s `media/` automatically. Playwright, Chromium and FFmpeg must be available; set `RUPICOLA_PLAYWRIGHT_DIR` to the Playwright module path.
+To regenerate, run `cargo run -p example-capture -- workspace --framework html` from the repository root. The tool serves the page and writes to this directory’s `media/` automatically. Playwright, Chromium and FFmpeg must be available; set `JACANA_PLAYWRIGHT_DIR` to the Playwright module path.

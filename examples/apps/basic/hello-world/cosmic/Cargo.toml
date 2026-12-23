@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rupicola-protocol = { path = "../../../../../crates/rupicola-protocol" }
+jacana-protocol = { path = "../../../../../crates/jacana-protocol" }
 serde_json = "=1.0.154"

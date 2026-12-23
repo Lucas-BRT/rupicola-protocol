@@ -283,7 +283,7 @@ unsafe extern "C" fn activate(app: *mut c_void, _: *mut c_void) {
 fn main() {
     unsafe {
         let app = gtk_application_new(
-            c"org.rupicola.example.counter".as_ptr(),
+            c"org.jacana.example.counter".as_ptr(),
             G_APPLICATION_NON_UNIQUE,
         );
         g_signal_connect_data(

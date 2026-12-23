@@ -5,7 +5,7 @@
     reason = "shared helpers used selectively by individual examples and tests"
 )]
 
-use rupicola_protocol::{
+use jacana_protocol::{
     CoordinateSpace, PROTOCOL_VERSION, ProtocolRequest, ProtocolResponse, Rect, SnapshotSource,
     ToolkitKind, UiAction, UiSnapshot, WidgetKind, WidgetNode, WidgetState, read_ndjson,
     write_ndjson,

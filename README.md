@@ -1,31 +1,32 @@
-# rupicola-protocol
+# jacana
 
+One Rust library to observe, drive and capture graphical interfaces: web pages, Linux desktop applications and Android devices, behind a single session contract.
 
-Lightweight UI inspection micro-protocol and headless multi-backend capture engine for Web, Linux Desktop, and Android applications.
+> Formerly `rupicola-protocol`. See [Upgrading from 0.3.0](#upgrading-from-030-unreleased) for the new names.
 
 ## Getting Started
 
-This walks through capturing a small page with `rupicola-capture`: describe the capture as a plan, run it on a backend, and read what it produced. The finished program is [`crates/rupicola-capture/examples/capture_a_page.rs`](crates/rupicola-capture/examples/capture_a_page.rs).
+This walks through capturing a small page with `jacana`: describe the capture as a plan, run it on a backend, and read what it produced. The finished program is [`crates/jacana/examples/capture_a_page.rs`](crates/jacana/examples/capture_a_page.rs).
 
 ### 1. Add the crate and choose how captures run
 
 ```toml
 [dependencies]
-rupicola-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "feat/capture-session" }
-rupicola-capture = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "feat/capture-session", features = ["async"] }
+jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop" }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop", features = ["async"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-`rupicola-capture` has no default features: you pick how captures run, and a build with neither feature fails with a message that says so.
+`jacana` has no default features: you pick how captures run, and a build with neither feature fails with a message that says so.
 
 | Feature | Module | How it runs |
 | :--- | :--- | :--- |
-| `async` | `rupicola_capture::asynchronous` | Processes and files on tokio; needs a tokio runtime. |
-| `sync` | `rupicola_capture::sync` | Blocks the calling thread on its processes. |
+| `async` | `jacana::asynchronous` | Processes and files on tokio; needs a tokio runtime. |
+| `sync` | `jacana::sync` | Blocks the calling thread on its processes. |
 
-Both modules have the same names (`run_plan`, `CaptureBackend`, the backends, `annotate_png`, ...) and the same behaviour, and both features can be on at once. The rest of this guide uses `async`; with `sync`, import from `rupicola_capture::sync` and drop every `.await`.
+Both modules have the same names (`run_plan`, `CaptureBackend`, the backends, `annotate_png`, ...) and the same behaviour, and both features can be on at once. The rest of this guide uses `async`; with `sync`, import from `jacana::sync` and drop every `.await`.
 
-> Until a release ships these features, depend on the branch as above; a release tag is pinned the same way as in [Usage as an External Dependency](#usage-as-an-external-dependency).
+> No release ships these names yet: depend on the branch as above, and pin a `rev` for reproducible builds. See [Usage as an External Dependency](#usage-as-an-external-dependency).
 
 ### 2. Install what the backend needs
 
@@ -34,18 +35,18 @@ The web backend drives a browser through Playwright and encodes clips with `ffmp
 ```sh
 npm install playwright
 npx playwright install chromium
-export RUPICOLA_PLAYWRIGHT_DIR="$PWD/node_modules/playwright"
+export JACANA_PLAYWRIGHT_DIR="$PWD/node_modules/playwright"
 ```
 
-Every backend lists its own requirements in [Capture Backends](#capture-backends-rupicola-capture).
+Every backend lists its own requirements in [Capture Backends](#capture-backends-jacana).
 
 ### 3. Describe the capture as a plan
 
 A `Plan` says *what* to capture (`target`), *how it is shown* (`environment`) and *what to do* (`steps`). It does not name a backend, so the same plan can run on any backend that can honour it.
 
 ```rust
-use rupicola_capture::session::{Environment, Plan, Step, Target, WaitCondition};
-use rupicola_protocol::UiAction;
+use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
+use jacana_protocol::UiAction;
 
 let plan = Plan {
     target: Target {
@@ -94,12 +95,12 @@ A plan is plain data, so it can also be written as JSON and read with `serde_jso
 ### 4. Run it
 
 ```rust
-use rupicola_capture::asynchronous::{CaptureBackend as _, WebBackend, WebDiscovery as _, run_plan};
+use jacana::asynchronous::{CaptureBackend as _, WebBackend, WebDiscovery as _, run_plan};
 use std::path::Path;
 
 #[tokio::main]
-async fn main() -> Result<(), rupicola_capture::session::CaptureError> {
-    // Finds Node.js and the Playwright module named by RUPICOLA_PLAYWRIGHT_DIR.
+async fn main() -> Result<(), jacana::session::CaptureError> {
+    // Finds Node.js and the Playwright module named by JACANA_PLAYWRIGHT_DIR.
     let Some(backend) = WebBackend::discover("chromium").await else {
         eprintln!("Playwright not found");
         return Ok(());
@@ -117,7 +118,7 @@ async fn main() -> Result<(), rupicola_capture::session::CaptureError> {
 ```
 
 ```console
-$ cargo run -p rupicola-capture --example capture_a_page
+$ cargo run -p jacana --example capture_a_page
 web-playwright can do ["actions","ui-tree","video","color-scheme","scale"]
 checkpoint before: target/capture-a-page/before.png
 checkpoint after: target/capture-a-page/after.png
@@ -137,9 +138,9 @@ Before anything starts, `run_plan` compares what the plan asks for with what the
 Swap the backend and keep the plan's shape. A desktop backend takes an executable as the target and, having no UI tree, reaches things by screen coordinates:
 
 ```rust
-use rupicola_capture::asynchronous::LinuxX11Backend;
-use rupicola_capture::session::{Environment, Plan, Step, Target};
-use rupicola_protocol::UiAction;
+use jacana::asynchronous::LinuxX11Backend;
+use jacana::session::{Environment, Plan, Step, Target};
+use jacana_protocol::UiAction;
 
 let backend = LinuxX11Backend { display_num: 95 };
 let plan = Plan {
@@ -154,16 +155,16 @@ let plan = Plan {
 };
 ```
 
-Each backend's `capabilities()` says what it can do; the [table below](#capture-backends-rupicola-capture) lists them.
+Each backend's `capabilities()` says what it can do; the [table below](#capture-backends-jacana) lists them.
 
 ### 6. Annotate and make a GIF
 
 What a bundle holds can be annotated and turned into a GIF afterwards (both need `ffmpeg`, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
 
 ```rust
-use rupicola_capture::asynchronous::{annotate_png, mp4_to_gif};
-use rupicola_capture::session::CaptureError;
-use rupicola_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect};
+use jacana::asynchronous::{annotate_png, mp4_to_gif};
+use jacana::session::CaptureError;
+use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect};
 
 let button = AnnotationBox {
     bounds: Rect { x: 8.0, y: 66.0, width: 34.0, height: 22.0 },
@@ -187,10 +188,10 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 
 | Crate | Path | Purpose |
 | :--- | :--- | :--- |
-| **`rupicola-protocol`** | [`crates/rupicola-protocol`](crates/rupicola-protocol) | Zero-bloat wire types (`UiSnapshot`, `WidgetNode`, `UiAction`, `AnnotationBox` with `AnnotationStyle`, `AnnotationShape`, `TimeRange` & `keyframes`), NDJSON codec, and Unix domain socket client/server. |
-| **`rupicola-capture`** | [`crates/rupicola-capture`](crates/rupicola-capture) | The capture plan and session contract, headless capture backends (blocking and async), PNG/MP4 visual annotation engine (`ffmpeg drawbox`), and inline GIF generator. |
+| **`jacana-protocol`** | [`crates/jacana-protocol`](crates/jacana-protocol) | Zero-bloat wire types (`UiSnapshot`, `WidgetNode`, `UiAction`, `AnnotationBox` with `AnnotationStyle`, `AnnotationShape`, `TimeRange` & `keyframes`), NDJSON codec, and Unix domain socket client/server. |
+| **`jacana`** | [`crates/jacana`](crates/jacana) | The capture plan and session contract, headless capture backends (blocking and async), PNG/MP4 visual annotation engine (`ffmpeg drawbox`), and inline GIF generator. |
 
-## Capture Backends (`rupicola-capture`)
+## Capture Backends (`jacana`)
 
 | Backend | Target | Requirements | Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -205,23 +206,32 @@ Every backend takes screenshots. A capability a plan needs and a backend lacks i
 
 ## Usage as an External Dependency
 
-Pin by release tag in your `Cargo.toml`:
+Until the next release, pin a commit of `develop` in your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rupicola-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", tag = "v0.3.0" }
+jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>" }
 # Optional: include the capture engine
-rupicola-capture = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", tag = "v0.3.0" }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>", features = ["async"] }
 ```
 
-`v0.3.0` predates the `sync` and `async` features described in [Getting Started](#getting-started). Until the next release, depend on the `feat/capture-session` branch to use them.
+The `v0.3.0` tag and older ones hold the crates under their former names, `rupicola-protocol` and `rupicola-capture`.
 
 ## Upgrading from 0.3.0 (unreleased)
 
-- Choose how captures run: enable the `sync` or the `async` feature of `rupicola-capture` (there is no default, and a build with neither fails).
-- Everything that runs a capture moved under the module of the feature you chose: `rupicola_capture::sync::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}` or `rupicola_capture::asynchronous::{...}`. The shared types stay in `rupicola_capture::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
+- The project is now called jacana:
+
+  | Before | Now |
+  | :--- | :--- |
+  | `rupicola-capture` / `rupicola_capture` | `jacana` |
+  | `rupicola-protocol` / `rupicola_protocol` | `jacana-protocol` / `jacana_protocol` |
+  | `RUPICOLA_CHROMIUM_BIN`, `RUPICOLA_PLAYWRIGHT_DIR` | `JACANA_CHROMIUM_BIN`, `JACANA_PLAYWRIGHT_DIR` |
+
+  The old environment variables are no longer read. The wire format is unchanged by the rename.
+- Choose how captures run: enable the `sync` or the `async` feature of `jacana` (there is no default, and a build with neither fails).
+- Everything that runs a capture moved under the module of the feature you chose: `jacana::sync::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}` or `jacana::asynchronous::{...}`. The shared types stay in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
-- `WebBackend::discover` and `CdpBackend::discover` are provided by the `WebDiscovery` and `CdpDiscovery` traits of the module you chose, and are `async` in `asynchronous`. `WebBackend` no longer searches a developer's home directory for Playwright: set `RUPICOLA_PLAYWRIGHT_DIR` or build the backend yourself.
+- `WebBackend::discover` and `CdpBackend::discover` are provided by the `WebDiscovery` and `CdpDiscovery` traits of the module you chose, and are `async` in `asynchronous`. `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 
 ## Upgrading from 0.2.0
@@ -232,13 +242,13 @@ rupicola-capture = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git",
 
 ## Repository layout
 
-- `crates/rupicola-protocol/` contains UI messages, geometry, and transport.
-- `crates/rupicola-capture/` contains capture plans, sessions, backends, and media processing.
+- `crates/jacana-protocol/` contains UI messages, geometry, and transport.
+- `crates/jacana/` contains capture plans, sessions, backends, and media processing.
 - `tools/example-capture/` generates media for the demo apps in `examples/apps/`.
 
 ## Real Example Applications
 
-The functional apps below contain **zero Rupicola code inside them**; some basic protocol examples simulate snapshots. Media is generated directly by `rupicola-capture`:
+The functional apps below contain **zero Jacana code inside them**; some basic protocol examples simulate snapshots. Media is generated directly by `jacana`:
 
 - [Tasks CRUD (`examples/apps/medium/tasks/html`)](examples/apps/medium/tasks/html/README.md) — Web form, filters, checkboxes, live DOM snapshot
 - [Pomodoro Timer (`examples/apps/medium/pomodoro/html`)](examples/apps/medium/pomodoro/html/README.md) — Animated SVG ring, presets, theme toggle

@@ -1,7 +1,7 @@
 # GTK4 Notes (`examples/apps/medium/notes/gtk4`)
 
 
-Native Linux desktop application written in **pure Rust** linking `libgtk-4` directly (zero external crates, zero Rupicola code inside the application).
+Native Linux desktop application written in **pure Rust** linking `libgtk-4` directly (zero external crates, zero Jacana code inside the application).
 
 ## How to run
 
