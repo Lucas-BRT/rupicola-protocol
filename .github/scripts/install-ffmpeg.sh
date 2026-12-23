@@ -5,10 +5,12 @@
 #
 # Usage: install-ffmpeg.sh <install-dir>
 #
+# crates/jacana/build.rs pins the same build for the `ffmpeg-vendored` feature: bump both.
+#
 # To bump the version, pick a tag that BtbN keeps (the last build of each month) and copy the
 # digests GitHub reports for its assets:
 #   gh api repos/BtbN/FFmpeg-Builds/releases/tags/<tag> \
-#     --jq '.assets[] | select(.name | test("-(linux64|win64)-gpl-[0-9.]+\\.(tar.xz|zip)$")) | "\(.name) \(.digest)"'
+#     --jq '.assets[] | select(.name | test("-(linux|win)(64|arm64)-gpl-[0-9.]+\\.(tar.xz|zip)$")) | "\(.name) \(.digest)"'
 set -euo pipefail
 
 dest=${1:?usage: install-ffmpeg.sh <install-dir>}

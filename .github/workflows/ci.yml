@@ -33,9 +33,18 @@ jobs:
         run: cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: rupicola-protocol
+          shared-key: jacana-protocol
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The workspace always builds jacana with ffmpeg on; this is the build without it.
+      - run: cargo clippy --locked -p jacana --lib -- -D warnings
+      - name: Lint for Windows
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo clippy --locked --target x86_64-pc-windows-msvc -p jacana -p jacana-protocol --all-targets --features jacana/ffmpeg -- -D warnings
+      - run: cargo doc --locked -p jacana -p jacana-protocol --no-deps --features jacana/ffmpeg
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   tests:
     name: Nextest (${{ matrix.os }}, Rust 1.99.1)
@@ -53,26 +62,41 @@ jobs:
         run: cargo --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: rupicola-protocol
+          shared-key: jacana-protocol
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: nextest@0.9.152
       - name: Allow Chromium's sandbox (unprivileged user namespaces)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install what the X11 tests need
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            xvfb weston dbus at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0
       - name: Install ffmpeg
         if: runner.os != 'macOS'
         shell: bash
         run: bash .github/scripts/install-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+      # For the clips of the web backends; the script above has no build for macOS.
+      - name: Install ffmpeg on macOS
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
       - name: Use the runner's Chrome for the CDP tests
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path $chrome)) { throw "Chrome not found at $chrome" }
-          "RUPICOLA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - run: cargo nextest run --locked --workspace
+          "JACANA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # Every failure of a run at once, as each system has its own.
+      - run: cargo nextest run --locked --workspace --no-fail-fast
         env:
-          # A missing browser or media tool fails the CDP tests instead of skipping them.
-          RUPICOLA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
-          RUPICOLA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
+          # A missing media tool fails the tests that need it instead of skipping them.
+          JACANA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
+          # Likewise for every test of these backends. The runners come with both browsers.
+          JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,firefox,x11,wayland' || runner.os == 'Windows' && 'cdp,firefox,windows' || '' }}
+      - name: Download and run the vendored ffmpeg
+        if: runner.os != 'macOS'
+        run: "cargo nextest run --locked -p jacana --lib --features ffmpeg-vendored ffmpeg::"

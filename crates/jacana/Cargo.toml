@@ -1,0 +1,28 @@
+[package]
+name = "jacana"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["LucasBRT <lucasbritodepaula@proton.me>"]
+description = "Observe, drive and capture graphical interfaces: web pages, Linux and Windows desktop applications and Android devices"
+repository = "https://github.com/Lucas-BRT/rupicola-protocol"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Clips, annotations and desktop capture. `ffmpeg` runs the one installed on the
+# machine; `ffmpeg-vendored` downloads one while building (GPL, about 170 MB unpacked).
+ffmpeg = []
+ffmpeg-vendored = ["ffmpeg"]
+
+[dependencies]
+jacana-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Turns a feature on for this crate's own tests.
+jacana = { path = ".", features = ["ffmpeg"] }

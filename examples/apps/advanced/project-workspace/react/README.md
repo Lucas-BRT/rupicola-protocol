@@ -1,6 +1,6 @@
 # Project workspace — React
 
-A React 19 workspace with overview, project management and settings pages. Includes search and status filtering, create/edit/delete dialogs, progress controls, theme switching, responsive layout and local persistence. No Rupicola code is embedded.
+A React 19 workspace with overview, project management and settings pages. Includes search and status filtering, create/edit/delete dialogs, progress controls, theme switching, responsive layout and local persistence. No Jacana code is embedded.
 
 ## Dependencies and execution
 
@@ -14,4 +14,4 @@ This exercises a selection of React and browser UI features; it is not a complet
 
 ![Workspace walkthrough](media/walkthrough.gif)
 
-To regenerate, serve the application and run `cargo run -p example-capture -- workspace --framework react --url http://127.0.0.1:5173` from the repository root. Playwright, Chromium and FFmpeg must be available; set `RUPICOLA_PLAYWRIGHT_DIR` to the Playwright module path.
+To regenerate, serve the application and run `cargo run -p example-capture -- workspace --framework react --url http://127.0.0.1:5173` from the repository root. A Chromium-family browser and FFmpeg must be installed.

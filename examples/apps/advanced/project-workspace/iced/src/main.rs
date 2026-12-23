@@ -455,7 +455,7 @@ fn path() -> Result<std::path::PathBuf, String> {
             std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
         })
         .ok_or("No data directory")?;
-    Ok(base.join("rupicola-examples/iced-workspace.json"))
+    Ok(base.join("jacana-examples/iced-workspace.json"))
 }
 fn persist(s: &Workspace) -> Result<(), String> {
     let path = path()?;

@@ -1,14 +1,14 @@
 //! Regenerates all visual media (clean & annotated PNG, MP4, and inline GIF)
 //! for `examples/apps/{crud-tasks,pomodoro-timer,unit-calculator,gtk4-notes}`
-//! using `rupicola-capture` directly.
+//! using `jacana` directly.
 
 use crate::media::Walkthrough;
 use crate::support::serve_dir;
-use rupicola_capture::session::{Environment, Target};
+use jacana::CdpBackend;
 #[cfg(unix)]
-use rupicola_capture::sync::LinuxX11Backend;
-use rupicola_capture::sync::{WebBackend, WebDiscovery as _};
-use rupicola_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
+use jacana::LinuxX11Backend;
+use jacana::session::{Environment, Target};
+use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Command;
@@ -22,8 +22,6 @@ const GTK_VIEWPORT: [u32; 2] = [640, 480];
 const GTK_WARMUP_MS: u64 = 1200;
 #[cfg(unix)]
 const GTK_HOLD_MS: u64 = 1500;
-#[cfg(unix)]
-const GTK_DISPLAY: u16 = 93;
 
 fn ann(x: f64, y: f64, width: f64, height: f64, label: &str) -> AnnotationBox {
     AnnotationBox {
@@ -42,7 +40,7 @@ fn ann(x: f64, y: f64, width: f64, height: f64, label: &str) -> AnnotationBox {
 }
 
 fn capture_web_app(
-    web: &WebBackend,
+    web: &CdpBackend,
     root: &Path,
     name: &str,
     actions: Vec<UiAction>,
@@ -60,10 +58,7 @@ fn capture_web_app(
     let mut environment = Environment::new(WEB_VIEWPORT);
     environment.warmup_ms = WEB_WARMUP_MS;
     let result = Walkthrough {
-        target: Target {
-            command: url,
-            args: vec![],
-        },
+        target: Target::url(url),
         environment,
         actions,
         hold_ms: record_video_ms,
@@ -75,7 +70,7 @@ fn capture_web_app(
     result.unwrap_or_else(|e| panic!("capture {name}: {e}"));
 }
 
-fn capture_crud_tasks(web: &WebBackend, root: &Path) {
+fn capture_crud_tasks(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -103,7 +98,7 @@ fn capture_crud_tasks(web: &WebBackend, root: &Path) {
     );
 }
 
-fn capture_pomodoro_timer(web: &WebBackend, root: &Path) {
+fn capture_pomodoro_timer(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -131,7 +126,7 @@ fn capture_pomodoro_timer(web: &WebBackend, root: &Path) {
     );
 }
 
-fn capture_unit_calculator(web: &WebBackend, root: &Path) {
+fn capture_unit_calculator(web: &CdpBackend, root: &Path) {
     capture_web_app(
         web,
         root,
@@ -169,7 +164,7 @@ fn capture_unit_calculator(web: &WebBackend, root: &Path) {
 
 #[cfg(unix)]
 fn capture_gtk4_app(root: &Path) {
-    let target_dir = std::env::temp_dir().join("rupicola-refresh-gtk4");
+    let target_dir = std::env::temp_dir().join("jacana-refresh-gtk4");
     let build = Command::new("cargo")
         .args(["build", "--offline", "--quiet", "--manifest-path"])
         .arg(root.join("examples/apps/medium/notes/gtk4/Cargo.toml"))
@@ -182,13 +177,13 @@ fn capture_gtk4_app(root: &Path) {
     let mut environment = Environment::new(GTK_VIEWPORT);
     environment.warmup_ms = GTK_WARMUP_MS;
     Walkthrough {
-        target: Target {
-            command: target_dir
+        target: Target::program(
+            target_dir
                 .join("debug/gtk4-notes")
                 .to_string_lossy()
                 .into_owned(),
-            args: vec![],
-        },
+            &[],
+        ),
         environment,
         actions: vec![],
         hold_ms: GTK_HOLD_MS,
@@ -200,15 +195,13 @@ fn capture_gtk4_app(root: &Path) {
         ],
         out: root.join("examples/apps/medium/notes/gtk4/media"),
     }
-    .record(&LinuxX11Backend {
-        display_num: GTK_DISPLAY,
-    })
+    .record(&LinuxX11Backend::default())
     .expect("capture gtk4-notes");
 }
 
 pub fn run() {
     let root = crate::root();
-    let web = WebBackend::discover("chromium").expect("Playwright with Chromium is required");
+    let web = CdpBackend::discover().expect("a Chromium-family browser is required");
     capture_crud_tasks(&web, &root);
     capture_pomodoro_timer(&web, &root);
     capture_unit_calculator(&web, &root);

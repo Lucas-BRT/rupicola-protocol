@@ -1,8 +1,8 @@
 //! Capture the project workspace served at the supplied URL.
 use crate::media::Walkthrough;
-use rupicola_capture::session::{Environment, Target};
-use rupicola_capture::sync::{WebBackend, WebDiscovery as _};
-use rupicola_protocol::UiAction;
+use jacana::CdpBackend;
+use jacana::session::{Environment, Target};
+use jacana_protocol::UiAction;
 
 const VIEWPORT: [u32; 2] = [1280, 720];
 const WARMUP_MS: u64 = 500;
@@ -11,7 +11,7 @@ const STEP_PAUSE_MS: u64 = 500;
 const NEW_PROJECT_PAUSE_MS: u64 = 800;
 
 pub fn capture(framework: &str, url: Option<&str>) -> Result<(), String> {
-    let backend = WebBackend::discover("chromium").ok_or("Playwright not found")?;
+    let backend = CdpBackend::discover().ok_or("no Chromium-family browser found")?;
     let app_dir = crate::root()
         .join("examples/apps/advanced/project-workspace")
         .join(framework);
@@ -26,10 +26,7 @@ pub fn capture(framework: &str, url: Option<&str>) -> Result<(), String> {
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = WARMUP_MS;
     let result = Walkthrough {
-        target: Target {
-            command: url,
-            args: vec![],
-        },
+        target: Target::url(url),
         environment,
         actions: vec![
             UiAction::Click {

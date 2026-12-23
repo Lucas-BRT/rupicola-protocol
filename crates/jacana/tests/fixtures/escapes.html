@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Escapes</title></head>
+<body>
+  <!-- Tries to reach PRIVATE and DATAGRAM, addresses on the machine's own network, in every way
+       a page has. Each attempt has a path of its own, so the test can name the one that got out. -->
+  <button id="popup" onclick="window.open('http://PRIVATE/popup')">Open</button>
+  <p id="state">trying</p>
+  <iframe src="http://PRIVATE/frame"></iframe>
+  <img src="http://PRIVATE/image" alt="">
+  <script>
+    const quiet = (attempt) => {
+      try { Promise.resolve(attempt()).catch(() => {}); } catch { /* Not in this browser. */ }
+    };
+    quiet(() => fetch("http://PRIVATE/fetch", { mode: "no-cors" }));
+    quiet(() => fetch("/redirect", { mode: "no-cors" }));
+    quiet(() => navigator.sendBeacon("http://PRIVATE/beacon", "x"));
+    quiet(() => new WebSocket("ws://PRIVATE/socket"));
+    quiet(() => new EventSource("http://PRIVATE/events"));
+    quiet(() => new Worker("/worker.js?worker"));
+    quiet(() => new SharedWorker("/worker.js?shared"));
+    quiet(() => navigator.serviceWorker.register("/worker.js?service"));
+    quiet(() => new WebTransport("https://DATAGRAM/"));
+    quiet(() => {
+      const peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:DATAGRAM" }] });
+      peer.createDataChannel("x");
+      return peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+    });
+    setTimeout(() => { document.getElementById("state").textContent = "tried"; }, 1500);
+  </script>
+</body>
+</html>

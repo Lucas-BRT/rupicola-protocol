@@ -1,7 +1,7 @@
 # Tasks CRUD (`examples/apps/medium/tasks/html`)
 
 
-Classic task-list CRUD application demonstrating form submission, state filters (`All` / `Active` / `Completed`), checkboxes, item removal, and empty states without any Rupicola instrumentation in the app source.
+Classic task-list CRUD application demonstrating form submission, state filters (`All` / `Active` / `Completed`), checkboxes, item removal, and empty states without any Jacana instrumentation in the app source.
 
 ## How to run
 

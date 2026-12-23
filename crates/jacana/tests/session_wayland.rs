@@ -1,0 +1,115 @@
+//! The nested-Wayland backend as a session.
+
+#![cfg(unix)]
+
+mod support;
+
+use jacana::{
+    session::{Environment, Plan, Step, Target, WaitCondition},
+    {LinuxWaylandBackend, run_plan},
+};
+use jacana_protocol::UiAction;
+use std::fs;
+
+const VIEWPORT: [u32; 2] = [800, 600];
+/// Where the example editor's "File" menu sits at this viewport.
+const FILE_MENU: (f64, f64) = (297.0, 124.0);
+/// Time the app gets to draw its first frame.
+const WARMUP_MS: u64 = 3000;
+/// Time the menu gets to open after the click.
+const MENU_MS: u64 = 800;
+/// A blank frame compresses to almost nothing; a drawn window does not.
+const MIN_FRAME_BYTES: u64 = 20_000;
+
+#[test]
+fn a_cosmic_app_is_captured_before_and_after_a_click() {
+    let tools = [
+        "Xvfb",
+        "ffmpeg",
+        "python3",
+        "dbus-daemon",
+        "cosmic-comp",
+        "cosmic-edit",
+    ];
+    if !support::has_tools("cosmic", &tools) {
+        return;
+    }
+    let out = std::env::temp_dir().join("jacana-session-wayland");
+    let _ = fs::remove_dir_all(&out);
+    let mut environment = Environment::new(VIEWPORT);
+    environment.warmup_ms = WARMUP_MS;
+    let plan = Plan {
+        target: Target::program("cosmic-edit", &[]),
+        environment,
+        steps: vec![
+            Step::Checkpoint {
+                id: "closed".to_owned(),
+                full_page: false,
+            },
+            Step::StartRecording,
+            Step::Action {
+                action: UiAction::ClickAt {
+                    x: FILE_MENU.0,
+                    y: FILE_MENU.1,
+                },
+            },
+            Step::Wait {
+                condition: WaitCondition::Delay { ms: MENU_MS },
+            },
+            Step::Checkpoint {
+                id: "open".to_owned(),
+                full_page: false,
+            },
+            Step::StopRecording {
+                id: "walk".to_owned(),
+            },
+        ],
+        allow_degraded: false,
+    };
+    let backend = LinuxWaylandBackend {
+        compositor: "cosmic-comp".to_owned(),
+        ..LinuxWaylandBackend::default()
+    };
+    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    assert_eq!(bundle.checkpoints.len(), 2);
+    for checkpoint in &bundle.checkpoints {
+        assert!(fs::metadata(&checkpoint.png).unwrap().len() > MIN_FRAME_BYTES);
+    }
+    assert_ne!(
+        fs::read(&bundle.checkpoints[0].png).unwrap(),
+        fs::read(&bundle.checkpoints[1].png).unwrap(),
+        "the click changed nothing on screen"
+    );
+    assert!(bundle.clips[0].mp4.is_file());
+    if let Some(keep) = std::env::var_os("JACANA_KEEP_CAPTURES") {
+        let _ = fs::create_dir_all(&keep);
+        for checkpoint in &bundle.checkpoints {
+            let _ = fs::copy(
+                &checkpoint.png,
+                std::path::Path::new(&keep).join(format!("{}.png", checkpoint.id)),
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn a_missing_compositor_is_an_environment_error() {
+    if !support::has_tools("wayland", &["Xvfb"]) {
+        return;
+    }
+    let out = std::env::temp_dir().join("jacana-session-wayland-missing");
+    let plan = Plan {
+        target: Target::program("cosmic-edit", &[]),
+        environment: Environment::new(VIEWPORT),
+        steps: Vec::new(),
+        allow_degraded: false,
+    };
+    let backend = LinuxWaylandBackend {
+        compositor: "no-such-compositor".to_owned(),
+        ..LinuxWaylandBackend::default()
+    };
+    let error = run_plan(&backend, &plan, &out).unwrap_err();
+    assert_eq!(error.class, jacana::session::ErrorClass::Environment);
+    let _ = fs::remove_dir_all(&out);
+}

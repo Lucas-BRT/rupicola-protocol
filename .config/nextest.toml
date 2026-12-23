@@ -1,5 +1,18 @@
-# CDP compositor timing tests launch real Chromium and measure frame cadence; run them
-# exclusively so parallel ffmpeg/X11 tests do not starve the browser on small CI runners.
+# These tests measure the frames of a recording; run each alone, so the others do not starve the
+# browser on a small CI runner.
 [[profile.default.overrides]]
-filter = "package(rupicola-capture) and binary(session_cdp)"
+filter = "package(jacana) and binary(web_pages) and test(/record|frames|clip/)"
 threads-required = "num-cpus"
+
+# A browser is many processes.
+[[profile.default.overrides]]
+filter = "package(jacana) and (binary(web_pages) or binary(session_web) or binary(remote) or binary(conformance))"
+threads-required = 2
+
+# A Windows machine has one desktop, one mouse and one keyboard.
+[test-groups]
+windows-desktop = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "test(windows_desktop)"
+test-group = "windows-desktop"
