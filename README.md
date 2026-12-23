@@ -132,7 +132,7 @@ fn main() -> Result<(), jacana::session::CaptureError> {
 
 ```console
 $ cargo run -p jacana --example capture_a_page
-web-playwright can do ["actions","ui-tree","video","color-scheme","scale"]
+web-playwright can do ["actions","waits","ui-tree","marks","video","color-scheme","scale","full-page"]
 checkpoint before: target/capture-a-page/before.png
 checkpoint after: target/capture-a-page/after.png
 clip click: target/capture-a-page/click.mp4

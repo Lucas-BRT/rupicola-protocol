@@ -222,8 +222,9 @@ impl Fixture {
         assert_eq!(bundle.warnings, Vec::<String>::new());
     }
 
-    fn check(&self, backend: &dyn CaptureBackend) {
-        let out = support::out_dir(&format!("conformance-{}", backend.id()));
+    /// `name` tells apart the files of runs at the same time.
+    fn check(&self, backend: &dyn CaptureBackend, name: &str) {
+        let out = support::out_dir(&format!("conformance-{}-{name}", backend.id()));
         self.declares_what_it_does(backend, &out);
         self.sees_the_pointer(backend, &out);
         support::finish(&out);
@@ -236,23 +237,45 @@ fn chromium_over_cdp() {
         support::skip("cdp", "no Chromium-family browser");
         return;
     };
-    Fixture::page().check(&backend);
+    Fixture::page().check(&backend, "page");
+}
+
+/// Checks `engine` through Playwright, which has to be installed together with that browser.
+fn over_playwright(engine: &str, requirement: &str) {
+    let Some(backend) = jacana::WebBackend::discover(engine) else {
+        support::skip(requirement, "no Node.js or Playwright");
+        return;
+    };
+    let fixture = Fixture::page();
+    let out = support::out_dir(&format!("conformance-start-{engine}"));
+    let started = backend.start(&fixture.target, &Fixture::environment(), &out);
+    support::finish(&out);
+    match started {
+        Err(error) if error.message.contains("cannot start the browser") => {
+            support::skip(requirement, &error.message);
+        }
+        started => {
+            started.unwrap().finish().unwrap();
+            fixture.check(&backend, engine);
+        }
+    }
 }
 
 #[test]
 fn chromium_over_playwright() {
-    let Some(backend) = jacana::WebBackend::discover("chromium") else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    Fixture::page().check(&backend);
+    over_playwright("chromium", "playwright");
+}
+
+#[test]
+fn firefox_over_playwright() {
+    over_playwright("firefox", "firefox");
 }
 
 #[cfg(unix)]
 #[test]
 fn linux_x11() {
     if support::has_desktop("x11", &["Xvfb"]) {
-        Fixture::gtk4().check(&jacana::LinuxX11Backend::default());
+        Fixture::gtk4().check(&jacana::LinuxX11Backend::default(), "gtk4");
     }
 }
 
@@ -260,7 +283,7 @@ fn linux_x11() {
 #[test]
 fn linux_wayland() {
     if support::has_desktop("wayland", &["Xvfb", "cosmic-comp"]) {
-        Fixture::gtk4().check(&jacana::LinuxWaylandBackend::default());
+        Fixture::gtk4().check(&jacana::LinuxWaylandBackend::default(), "gtk4");
     }
 }
 
