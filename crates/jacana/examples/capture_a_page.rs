@@ -5,9 +5,9 @@
 //! cargo run -p jacana --example capture_a_page
 //! ```
 
-use jacana::session::{CaptureError, Environment, Plan, Step, Target, WaitCondition};
+use jacana::session::{CaptureError, Environment, Plan, Step, Target, UiTreeMode, WaitCondition};
 use jacana::{annotate_png, installed_browser, mp4_to_gif, run_plan};
-use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect, UiAction};
+use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, UiAction};
 use std::path::Path;
 
 /// A page with one button that changes its heading.
@@ -26,9 +26,12 @@ fn main() -> Result<(), CaptureError> {
         return Ok(());
     };
 
+    let mut environment = Environment::new(VIEWPORT);
+    // The tree says where the button is.
+    environment.ui_tree = UiTreeMode::Structure;
     let plan = Plan {
         target: Target::url(PAGE),
-        environment: Environment::new(VIEWPORT),
+        environment,
         steps: vec![
             Step::Checkpoint {
                 id: "before".to_owned(),
@@ -73,13 +76,13 @@ fn main() -> Result<(), CaptureError> {
     }
 
     // What the bundle holds can be annotated and turned into a GIF afterwards.
+    let before = &bundle.checkpoints[0];
+    let tree = before.snapshot.as_ref();
+    let go = tree
+        .and_then(|tree| tree.find_by_id("go"))
+        .ok_or_else(|| CaptureError::target("the page has no button"))?;
     let button = AnnotationBox {
-        bounds: Rect {
-            x: 8.0,
-            y: 66.0,
-            width: 34.0,
-            height: 22.0,
-        },
+        bounds: go.bounds,
         label: "go".to_owned(),
         shape: AnnotationShape::Rect,
         style: AnnotationStyle::default(),
@@ -87,8 +90,7 @@ fn main() -> Result<(), CaptureError> {
         keyframes: Vec::new(),
     };
     let annotated = Path::new(OUT).join("before-annotated.png");
-    annotate_png(&bundle.checkpoints[0].png, &annotated, &[button], 1.0)
-        .map_err(CaptureError::environment)?;
+    annotate_png(&before.png, &annotated, &[button], 1.0).map_err(CaptureError::environment)?;
     let gif = Path::new(OUT).join("click.gif");
     mp4_to_gif(&bundle.clips[0].mp4, &gif, GIF_WIDTH).map_err(CaptureError::environment)?;
     println!("annotated: {}\ngif: {}", annotated.display(), gif.display());

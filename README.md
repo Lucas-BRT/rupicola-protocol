@@ -53,12 +53,14 @@ Every backend lists its own requirements in [Capture Backends](#capture-backends
 A `Plan` says *what* to capture (`target`), *how it is shown* (`environment`) and *what to do* (`steps`). It does not name a backend, so the same plan can run on any backend that can honour it.
 
 ```rust
-use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
+use jacana::session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition};
 use jacana_protocol::UiAction;
 
+let mut environment = Environment::new([480, 240]);
+environment.ui_tree = UiTreeMode::Structure;
 let plan = Plan {
     target: Target::url(PAGE),
-    environment: Environment::new([480, 240]),
+    environment,
     steps: vec![
         Step::Checkpoint { id: "before".to_owned(), full_page: false },
         Step::StartRecording,
@@ -185,17 +187,19 @@ What a bundle holds can be annotated and turned into a GIF afterwards (both need
 ```rust
 use jacana::{annotate_png, mp4_to_gif};
 use jacana::session::CaptureError;
-use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle, Rect};
+use jacana_protocol::{AnnotationBox, AnnotationShape, AnnotationStyle};
 
+let before = &bundle.checkpoints[0];
+let tree = before.snapshot.as_ref().expect("the plan asked for the tree");
 let button = AnnotationBox {
-    bounds: Rect { x: 8.0, y: 66.0, width: 34.0, height: 22.0 },
+    bounds: tree.find_by_id("go").expect("the page has the button").bounds,
     label: "go".to_owned(),
     shape: AnnotationShape::Rect,
     style: AnnotationStyle::default(),
     time_range: None,
     keyframes: Vec::new(),
 };
-annotate_png(&bundle.checkpoints[0].png, Path::new("before-annotated.png"), &[button], 1.0)
+annotate_png(&before.png, Path::new("before-annotated.png"), &[button], 1.0)
     .map_err(CaptureError::environment)?;
 mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
     .map_err(CaptureError::environment)?;
