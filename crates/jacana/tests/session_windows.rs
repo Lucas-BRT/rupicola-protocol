@@ -14,8 +14,9 @@ use std::path::Path;
 
 const VIEWPORT: [u32; 2] = [401, 300];
 const CLIP_MS: u64 = 1500;
-/// Longest a wait may take, in milliseconds.
-const TIMEOUT_MS: u64 = 5000;
+/// Longest a wait may take, in milliseconds. A CI runner is slow to open the application and to
+/// describe it for the first time.
+const TIMEOUT_MS: u64 = 30_000;
 
 #[link(name = "user32")]
 unsafe extern "system" {

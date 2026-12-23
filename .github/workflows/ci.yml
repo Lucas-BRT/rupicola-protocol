@@ -79,6 +79,10 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: bash .github/scripts/install-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+      # For the clips of the web backends; the script above has no build for macOS.
+      - name: Install ffmpeg on macOS
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
       - name: Use the runner's Chrome for the CDP tests
         if: runner.os == 'Windows'
         shell: pwsh
