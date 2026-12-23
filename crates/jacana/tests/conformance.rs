@@ -3,7 +3,7 @@
 
 mod support;
 
-use jacana::session::{Capability, Environment, Plan, Step, Target, WaitCondition};
+use jacana::session::{Capabilities, Capability, Environment, Plan, Step, Target, WaitCondition};
 use jacana::{CaptureBackend, run_plan};
 use jacana_protocol::{UiAction, WidgetKind};
 use std::path::Path;
@@ -16,7 +16,7 @@ const PAGE: &str = "data:text/html,<body style='margin:0;height:2000px'>\
     <button id=go onmouseenter=\"s.textContent='hovered'\" onclick=\"s.textContent='clicked'\" \
     ondblclick=\"s.textContent='double-clicked'\" \
     oncontextmenu=\"s.textContent='right-clicked';return false\">Go</button>\
-    <p id=s>idle</p><input id=field>";
+    <p id=s>idle</p><input id=field oninput=\"s.textContent=this.value\">";
 
 /// The application a backend shows, and what its widgets are called there.
 struct Fixture {
@@ -233,11 +233,71 @@ impl Fixture {
         assert_eq!(bundle.warnings, Vec::<String>::new());
     }
 
+    /// Checks that what is typed reaches the field after the button, and that keys and modifiers
+    /// do what they do on a real keyboard.
+    fn sees_the_keyboard(&self, backend: &dyn CaptureBackend, out: &Path) {
+        let can = |capability| {
+            let missing = backend
+                .capabilities()
+                .missing(Capabilities::of(&[capability]));
+            missing.is_empty()
+        };
+        if !can(Capability::Keyboard) {
+            return;
+        }
+        let mut session = backend
+            .start(&self.target, &Self::environment(), out)
+            .unwrap();
+        let mut act = |action: UiAction, shown: Option<&str>| {
+            session
+                .perform(&action)
+                .unwrap_or_else(|error| panic!("{action:?}: {error}"));
+            if let Some(text) = shown {
+                let target_id = format!("kind=text[name=\"{text}\"]");
+                session
+                    .wait_for(&WaitCondition::Visible { target_id })
+                    .unwrap_or_else(|error| panic!("after {action:?}: {error}"));
+            }
+        };
+        let press = |key: &str, modifiers: &[&str]| UiAction::PressKey {
+            key: key.to_owned(),
+            modifiers: modifiers.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let write = |text: &str| UiAction::TypeText {
+            target_id: String::new(),
+            text: text.to_owned(),
+        };
+        // The button has the focus once clicked, or from the start in a GTK window; Tab moves it on.
+        if can(Capability::Widgets) {
+            let click = UiAction::Click {
+                target_id: self.button.to_owned(),
+            };
+            act(click, Some("clicked"));
+        } else {
+            act(UiAction::WaitMs { ms: 1 }, Some("idle"));
+        }
+        act(press("Tab", &[]), None);
+        act(write("Hi, World_1"), Some("Hi, World_1"));
+        act(press("Backspace", &[]), Some("Hi, World_"));
+        act(press("ctrl", &[]), None);
+        act(press("a", &["ctrl"]), None);
+        act(write("new"), Some("new"));
+        // The keyboard layout of a Wayland compositor has no other characters.
+        if !backend.id().contains("wayland") {
+            act(
+                write(" \u{e7}\u{20ac}\u{4f60}"),
+                Some("new \u{e7}\u{20ac}\u{4f60}"),
+            );
+        }
+        session.finish().unwrap();
+    }
+
     /// `name` tells apart the files of runs at the same time.
     fn check(&self, backend: &dyn CaptureBackend, name: &str) {
         let out = support::out_dir(&format!("conformance-{}-{name}", backend.id()));
         self.declares_what_it_does(backend, &out);
         self.sees_the_pointer(backend, &out);
+        self.sees_the_keyboard(backend, &out);
         support::finish(&out);
     }
 }
@@ -293,8 +353,21 @@ fn linux_x11() {
 #[cfg(unix)]
 #[test]
 fn linux_wayland() {
-    if support::has_desktop("wayland", &["Xvfb", "cosmic-comp"]) {
+    if support::has_desktop("wayland", &["Xvfb", "weston"]) {
         Fixture::gtk4().check(&jacana::LinuxWaylandBackend::default(), "gtk4");
+    }
+}
+
+/// A compositor that decides where the window goes.
+#[cfg(unix)]
+#[test]
+fn linux_wayland_floating() {
+    if support::has_desktop("cosmic", &["Xvfb", "cosmic-comp"]) {
+        let backend = jacana::LinuxWaylandBackend {
+            compositor: "cosmic-comp".to_owned(),
+            ..jacana::LinuxWaylandBackend::default()
+        };
+        Fixture::gtk4().check(&backend, "gtk4-floating");
     }
 }
 
@@ -394,6 +467,47 @@ mod android {
         fn drop(&mut self) {
             support::finish(&self.out);
         }
+    }
+
+    #[test]
+    fn the_keyboard_uses_the_input_tool_of_the_device() {
+        let device = Device::new("keyboard");
+        let write = |text: &str| Step::Action {
+            action: UiAction::TypeText {
+                target_id: String::new(),
+                text: text.to_owned(),
+            },
+        };
+        let press = |key: &str, modifiers: &[&str]| Step::Action {
+            action: UiAction::PressKey {
+                key: key.to_owned(),
+                modifiers: modifiers.iter().map(|&name| name.to_owned()).collect(),
+            },
+        };
+        let steps = vec![
+            write("50%s off\n"),
+            press("GoBack", &[]),
+            press("a", &["ctrl"]),
+        ];
+        run_plan(&device.backend, &Device::plan("", steps), &device.out).unwrap();
+        let log = device.log();
+        let typed: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("shell input "))
+            .collect();
+        assert_eq!(
+            typed,
+            [
+                "text '50%'",
+                "text 's%soff'",
+                "keyevent KEYCODE_ENTER",
+                "keyevent KEYCODE_BACK",
+                "keycombination KEYCODE_CTRL_LEFT KEYCODE_A",
+            ]
+        );
+        let refused = Device::plan("", vec![write("\u{e9}")]);
+        assert!(run_plan(&device.backend, &refused, &device.out).is_err());
+        support::finish(&device.out);
     }
 
     #[test]

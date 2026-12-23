@@ -6,6 +6,7 @@ use crate::backend::messages::{DRIVER_EXITED, DRIVER_NO_PIPES, NO_FRAMES};
 use crate::backend::tree_query;
 use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
 use crate::backend::web_driver::{DriverReply, DriverRequest, Frame};
+use crate::common::keys;
 use crate::common::runtime::{Child, ReadMessage, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
@@ -13,6 +14,7 @@ use crate::session::{
     Environment, Target, UiTreeMode, WaitCondition,
 };
 use jacana_protocol::{UiAction, UiSnapshot};
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -224,7 +226,14 @@ impl WebSession {
 
 impl CaptureSession for WebSession {
     fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-        let action = tree_query::on_page(action, || self.observe())?;
+        let mut action = tree_query::on_page(action, || self.observe())?;
+        if let UiAction::PressKey { key, modifiers } = action.as_ref() {
+            let modifiers = keys::modifiers(modifiers)?;
+            action = Cow::Owned(UiAction::PressKey {
+                key: keys::canonical(key).to_owned(),
+                modifiers: modifiers.into_iter().map(str::to_owned).collect(),
+            });
+        }
         self.call(&DriverRequest::Perform { action: &action })
             .map(|_| ())
     }

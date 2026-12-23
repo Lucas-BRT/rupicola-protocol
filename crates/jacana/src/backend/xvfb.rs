@@ -1,7 +1,8 @@
 //! A virtual X display shared by the X11 and Wayland session backends: the commands that
-//! grab frames with `ffmpeg` and inject pointer input with `XTest`, and the logic that
-//! turns a UI action into pointer inputs. The session in `common` runs them.
+//! start it and grab frames with `ffmpeg`, and the logic that turns a UI action into what the mouse
+//! and keyboard do. The session in `common` runs them.
 
+use crate::common::{keys, x11};
 use crate::session::CaptureError;
 use jacana_protocol::UiAction;
 use std::ops::RangeInclusive;
@@ -25,7 +26,7 @@ pub(crate) const RECORDING_FILE: &str = ".recording.mp4";
 /// Pixels one scroll-wheel notch stands for.
 const SCROLL_NOTCH_PX: f64 = 40.0;
 /// Largest pointer coordinate sent to the X server.
-const MAX_COORDINATE: f64 = 65_535.0;
+const MAX_COORDINATE: f64 = 32_767.0;
 /// X11 pointer buttons: left, right, and the four wheel directions.
 pub(crate) const BUTTON_LEFT: u8 = 1;
 pub(crate) const BUTTON_RIGHT: u8 = 3;
@@ -35,83 +36,51 @@ const BUTTON_WHEEL_LEFT: u8 = 6;
 const BUTTON_WHEEL_RIGHT: u8 = 7;
 const DEFAULT_DRAG_STEPS: u32 = 8;
 const UNSUPPORTED_ACTION: &str = "the Linux desktop backends only do click, double-click, \
-    right-click, hover, click-at, drag, swipe, scroll without a target and wait-ms";
-/// Moves the pointer to `x y`, then presses and releases `button` `repeats` times (once
-/// per wheel notch). Arguments: x, y, button (0 = move only), repeats.
-const POINTER_SCRIPT: &str = r#"
-import sys, ctypes as c
-x11 = c.CDLL("libX11.so.6")
-xt = c.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = c.c_void_p
-display = c.c_void_p(x11.XOpenDisplay(None))
-if not display:
-    raise SystemExit("cannot open the display")
-x, y, button, repeats = map(int, sys.argv[1:5])
-xt.XTestFakeMotionEvent(display, -1, x, y, 0)
-if button:
-    for _ in range(repeats):
-        xt.XTestFakeButtonEvent(display, button, 1, 0)
-        xt.XTestFakeButtonEvent(display, button, 0, 0)
-x11.XSync(display, 0)
-x11.XCloseDisplay(display)
-"#;
-
-/// Drags the left mouse button from `(x1, y1)` to `(x2, y2)` in `steps` interpolated moves.
-const DRAG_SCRIPT: &str = r#"
-import sys, ctypes as c
-x11 = c.CDLL("libX11.so.6")
-xt = c.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = c.c_void_p
-display = c.c_void_p(x11.XOpenDisplay(None))
-if not display:
-    raise SystemExit("cannot open the display")
-x1, y1, x2, y2, steps = map(int, sys.argv[1:6])
-steps = max(1, steps)
-xt.XTestFakeMotionEvent(display, -1, x1, y1, 0)
-xt.XTestFakeButtonEvent(display, 1, 1, 0)
-for i in range(1, steps + 1):
-    x = round(x1 + (x2 - x1) * i / steps)
-    y = round(y1 + (y2 - y1) * i / steps)
-    xt.XTestFakeMotionEvent(display, -1, x, y, 0)
-xt.XTestFakeButtonEvent(display, 1, 0, 0)
-x11.XSync(display, 0)
-x11.XCloseDisplay(display)
-"#;
-
+    right-click, hover, click-at, drag, swipe, scroll without a target, press-key, type-text without \
+    a target and wait-ms";
 /// A coordinate as a pixel the X server accepts.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the value is rounded and clamped to the X11 coordinate range first"
 )]
-fn pixel(value: f64) -> i32 {
-    value.round().clamp(0.0, MAX_COORDINATE) as i32
+fn pixel(value: f64) -> i16 {
+    value.round().clamp(0.0, MAX_COORDINATE) as i16
 }
 
-/// One thing a session does to the pointer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PointerMove {
+/// The pixels of a straight way from `from` to `to` in `steps` moves, both ends included.
+fn line(from: [f64; 2], to: [f64; 2], steps: u32) -> Vec<[i16; 2]> {
+    let steps = steps.max(1);
+    (0..=steps)
+        .map(|step| {
+            let done = f64::from(step) / f64::from(steps);
+            [0, 1].map(|axis: usize| pixel(from[axis] + (to[axis] - from[axis]) * done))
+        })
+        .collect()
+}
+
+/// One thing a session does to the mouse or the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Input {
     /// Moves to `at`, then presses `button` `repeats` times (0 = only move).
-    Input {
-        at: [i32; 2],
+    Click {
+        at: [i16; 2],
         button: u8,
         repeats: u32,
     },
-    /// Drags the left button from `from` to `to` across `steps` moves.
-    Drag {
-        from: [i32; 2],
-        to: [i32; 2],
-        steps: u32,
-    },
+    /// Holds the left button while the pointer goes through `path`.
+    Drag { path: Vec<[i16; 2]> },
+    /// Presses the keys that make `symbols` in turn, while those of `held` are down.
+    Keys { symbols: Vec<u32>, held: Vec<u32> },
     /// Waits.
     Pause { ms: u64 },
 }
 
-/// A virtual screen: how to start it, grab it and move its pointer.
+/// A virtual screen: how to start it, grab it and act on it.
 #[derive(Clone, Debug)]
 pub(crate) struct Screen {
     display: String,
     size: String,
-    center: [i32; 2],
+    center: [i16; 2],
 }
 
 impl Screen {
@@ -122,8 +91,8 @@ impl Screen {
             display: format!(":{display_num}"),
             size: format!("{width}x{height}"),
             center: [
-                i32::try_from(width / 2).unwrap_or(0),
-                i32::try_from(height / 2).unwrap_or(0),
+                i16::try_from(width / 2).unwrap_or(0),
+                i16::try_from(height / 2).unwrap_or(0),
             ],
         }
     }
@@ -134,7 +103,7 @@ impl Screen {
     }
 
     /// Where the pointer starts.
-    pub(crate) const fn center(&self) -> [i32; 2] {
+    pub(crate) const fn center(&self) -> [i16; 2] {
         self.center
     }
 
@@ -207,62 +176,41 @@ impl Screen {
         command
     }
 
-    /// The command that moves the pointer to `at` and presses `button` `repeats` times.
-    pub(crate) fn pointer(&self, at: [i32; 2], button: u8, repeats: u32) -> Command {
-        let mut command = Command::new("python3");
-        command
-            .args(["-c", POINTER_SCRIPT])
-            .args([at[0].to_string(), at[1].to_string()])
-            .args([button.to_string(), repeats.to_string()])
-            .env("DISPLAY", &self.display)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    /// The command that drags the left pointer button from `from` to `to` in `steps` moves.
-    pub(crate) fn drag(&self, from: [i32; 2], to: [i32; 2], steps: u32) -> Command {
-        let mut command = Command::new("python3");
-        command
-            .args(["-c", DRAG_SCRIPT])
-            .args([
-                from[0].to_string(),
-                from[1].to_string(),
-                to[0].to_string(),
-                to[1].to_string(),
-                steps.max(1).to_string(),
-            ])
-            .env("DISPLAY", &self.display)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    /// The pointer moves that carry out `action`, with the pointer now at `pointer`.
+    /// The input that carries out `action`, with the pointer now at `pointer`.
     ///
     /// # Errors
     ///
-    /// For an action the pointer alone cannot do at given coordinates.
-    pub(crate) fn moves(
-        action: &UiAction,
-        pointer: [i32; 2],
-    ) -> Result<Vec<PointerMove>, CaptureError> {
+    /// For an action the mouse and keyboard alone cannot do, or a key that does not exist.
+    pub(crate) fn input(action: &UiAction, pointer: [i16; 2]) -> Result<Vec<Input>, CaptureError> {
         match action {
-            UiAction::ClickAt { x, y } => Ok(vec![PointerMove::Input {
+            UiAction::ClickAt { x, y } => Ok(vec![Input::Click {
                 at: [pixel(*x), pixel(*y)],
                 button: BUTTON_LEFT,
                 repeats: 1,
             }]),
-            UiAction::Drag { from, to, steps } => Ok(vec![PointerMove::Drag {
-                from: [pixel(from[0]), pixel(from[1])],
-                to: [pixel(to[0]), pixel(to[1])],
-                steps: steps.unwrap_or(DEFAULT_DRAG_STEPS).max(1),
+            UiAction::Drag { from, to, steps } => Ok(vec![Input::Drag {
+                path: line(*from, *to, steps.unwrap_or(DEFAULT_DRAG_STEPS)),
             }]),
-            UiAction::Swipe { from, to, .. } => Ok(vec![PointerMove::Drag {
-                from: [pixel(from[0]), pixel(from[1])],
-                to: [pixel(to[0]), pixel(to[1])],
-                steps: DEFAULT_DRAG_STEPS,
+            UiAction::Swipe { from, to, .. } => Ok(vec![Input::Drag {
+                path: line(*from, *to, DEFAULT_DRAG_STEPS),
             }]),
+            UiAction::PressKey { key, modifiers } => Ok(vec![Input::Keys {
+                symbols: vec![keys::x11_symbol(key)?],
+                held: keys::modifiers(modifiers)?
+                    .into_iter()
+                    .map(keys::x11_symbol)
+                    .collect::<Result<_, _>>()?,
+            }]),
+            UiAction::TypeText { target_id, text } if target_id.is_empty() => {
+                let symbols = text.chars().map(|character| {
+                    x11::symbol_of(character)
+                        .ok_or_else(|| CaptureError::target(format!("no key writes {character:?}")))
+                });
+                Ok(vec![Input::Keys {
+                    symbols: symbols.collect::<Result<_, _>>()?,
+                    held: Vec::new(),
+                }])
+            }
             UiAction::Scroll {
                 target_id: None,
                 dx,
@@ -274,23 +222,16 @@ impl Screen {
             .into_iter()
             .filter_map(|(delta, negative, positive)| {
                 let notches = pixel((delta.abs() / SCROLL_NOTCH_PX).ceil());
-                (notches > 0).then(|| PointerMove::Input {
+                (notches > 0).then(|| Input::Click {
                     at: pointer,
                     button: if delta < 0.0 { negative } else { positive },
                     repeats: u32::try_from(notches).unwrap_or(0),
                 })
             })
             .collect()),
-            UiAction::WaitMs { ms } => Ok(vec![PointerMove::Pause { ms: *ms }]),
+            UiAction::WaitMs { ms } => Ok(vec![Input::Pause { ms: *ms }]),
             _ => Err(CaptureError::environment(UNSUPPORTED_ACTION)),
         }
-    }
-
-    /// The message for a pointer command that failed.
-    pub(crate) fn pointer_failed(status: std::process::ExitStatus) -> CaptureError {
-        CaptureError::environment(format!(
-            "pointer input failed ({status}); it needs python3, libX11 and libXtst"
-        ))
     }
 }
 
@@ -305,8 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn moves_maps_drag_and_swipe_to_pointer_drag() {
-        let drag = Screen::moves(
+    fn input_maps_drag_and_swipe_to_pointer_drag() {
+        let drag = Screen::input(
             &UiAction::Drag {
                 from: [10.0, 20.0],
                 to: [110.0, 220.0],
@@ -317,14 +258,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             drag,
-            vec![PointerMove::Drag {
-                from: [10, 20],
-                to: [110, 220],
-                steps: 4,
+            vec![Input::Drag {
+                path: vec![[10, 20], [35, 70], [60, 120], [85, 170], [110, 220]],
             }]
         );
 
-        let swipe = Screen::moves(
+        let swipe = Screen::input(
             &UiAction::Swipe {
                 from: [50.0, 300.0],
                 to: [50.0, 80.0],
@@ -333,13 +272,12 @@ mod tests {
             [0, 0],
         )
         .unwrap();
+        let [Input::Drag { path }] = &swipe[..] else {
+            panic!("{swipe:?}");
+        };
         assert_eq!(
-            swipe,
-            vec![PointerMove::Drag {
-                from: [50, 300],
-                to: [50, 80],
-                steps: DEFAULT_DRAG_STEPS,
-            }]
+            (path.first(), path.last()),
+            (Some(&[50, 300]), Some(&[50, 80]))
         );
     }
 }

@@ -10,8 +10,15 @@ pub(crate) const COMPOSITOR_LOG: &str = "compositor.log";
 /// Folders of the private scratch directory, next to the runtime directory.
 pub(crate) const SCRATCH_DIRS: [&str; 4] = ["home", "config", "cache", "data"];
 
-/// Headless Linux Wayland backend: a nested compositor (`cosmic-comp`, or another that can draw in
-/// an X11 window) on a virtual X display, which `ffmpeg` grabs.
+/// The compositor used unless another is named.
+const WESTON: &str = "weston";
+
+/// Headless Linux Wayland backend: a nested compositor on a virtual X display, which `ffmpeg`
+/// grabs.
+///
+/// `weston`, the default, shows the application alone and over the whole screen, so widgets can be
+/// acted on by name. Another compositor that can draw in an X11 window, such as `cosmic-comp`,
+/// puts the window where it likes, and only takes positions.
 #[derive(Clone, Debug)]
 pub struct LinuxWaylandBackend {
     pub compositor: String,
@@ -23,7 +30,7 @@ pub struct LinuxWaylandBackend {
 impl Default for LinuxWaylandBackend {
     fn default() -> Self {
         Self {
-            compositor: "cosmic-comp".to_owned(),
+            compositor: WESTON.to_owned(),
             display_num: None,
         }
     }
@@ -44,10 +51,28 @@ impl LinuxWaylandBackend {
         SessionBus::offer(command, &scratch.join(RUNTIME_DIR));
     }
 
+    /// Whether the compositor gives the application the whole screen.
+    pub(crate) fn is_kiosk(&self) -> bool {
+        Path::new(&self.compositor)
+            .file_name()
+            .is_some_and(|name| name == WESTON)
+    }
+
     /// The command that starts the nested compositor on `display`, logging to `log`.
-    pub(crate) fn compositor(&self, display: &str, scratch: &Path, log: Stdio) -> Command {
+    pub(crate) fn compositor(
+        &self,
+        display: &str,
+        [width, height]: [u32; 2],
+        scratch: &Path,
+        log: Stdio,
+    ) -> Command {
         let mut command = Command::new(&self.compositor);
         Self::private_env(&mut command, scratch);
+        if self.is_kiosk() {
+            // It would blank the screen after a while without input.
+            command.args(["--backend=x11", "--shell=kiosk", "--idle-time=0"]);
+            command.args([format!("--width={width}"), format!("--height={height}")]);
+        }
         command
             .env("DISPLAY", display)
             .env("COSMIC_BACKEND", "winit")

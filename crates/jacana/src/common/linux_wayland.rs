@@ -26,11 +26,12 @@ impl LinuxWaylandBackend {
     fn spawn_compositor(
         backend: &Self,
         session: &XvfbSession,
+        viewport: [u32; 2],
         scratch: &Path,
     ) -> Result<Child, CaptureError> {
         let log = Runtime::log_file(&session.out().join(COMPOSITOR_LOG))
             .map_err(|e| CaptureError::environment(format!("create the compositor log: {e}")))?;
-        Runtime::spawn(backend.compositor(session.display(), scratch, log)).map_err(|e| {
+        Runtime::spawn(backend.compositor(session.display(), viewport, scratch, log)).map_err(|e| {
             CaptureError::environment(format!("start compositor '{}': {e}", backend.compositor))
         })
     }
@@ -42,7 +43,11 @@ impl CaptureBackend for LinuxWaylandBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        xvfb::COMPOSITED
+        if self.is_kiosk() {
+            xvfb::DIRECT
+        } else {
+            xvfb::COMPOSITED
+        }
     }
 
     /// Runs a nested compositor in its own window on a virtual X display, so the target
@@ -62,9 +67,10 @@ impl CaptureBackend for LinuxWaylandBackend {
             Runtime::create_dir_all(&scratch.join(dir))
                 .map_err(|e| CaptureError::environment(format!("create {dir}: {e}")))?;
         }
-        let compositor = Self::spawn_compositor(self, &session, &scratch)?;
+        let compositor = Self::spawn_compositor(self, &session, environment.viewport, &scratch)?;
         session.adopt(compositor);
         let socket = Self::wait_for_socket(&runtime, out)?;
+        session.nest()?;
         let mut app_cmd = Self::app(program, &scratch, &socket);
         session.offer_tree(&mut app_cmd)?;
         let app = Runtime::spawn(app_cmd)

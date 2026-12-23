@@ -221,10 +221,10 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 | :--- | :--- | :--- | :--- |
 | `WebBackend` | Web (`chromium` / `firefox` / `webkit`) | Node.js + Playwright, `ffmpeg` for clips | `actions`, `waits`, `ui-tree`, `marks`, `video`, `color-scheme`, `scale`, `full-page` |
 | `CdpBackend` | Web (no Node/Playwright) | Local Chromium / Chrome / Brave, `ffmpeg` for clips | the same, and `touch` |
-| `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`, `python3` with libX11 and libXtst; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `waits`, `ui-tree`, `marks`, `video` |
+| `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `keyboard`, `waits`, `ui-tree`, `marks`, `video` |
 | `GtkBroadwayBackend` | Linux GTK4 (no X11/Wayland) | `gtk4-broadwayd`, `WebBackend` | `pointer`, `video` |
-| `LinuxWaylandBackend` | Linux Wayland (nested `cosmic-comp`) | those of `LinuxX11Backend`, and the compositor | `pointer`, `waits`, `ui-tree`, `video`. The compositor decides where the window goes, so the tree is relative to the window and a widget cannot be clicked by name. |
-| `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
+| `LinuxWaylandBackend` | Linux Wayland (nested `weston`) | those of `LinuxX11Backend`, and `weston` | the same; it types what a US keyboard has. With `compositor: "cosmic-comp"` the window goes where the compositor puts it, so there are no `widgets`, `hover` and `marks`. |
+| `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `keyboard` (printable ASCII; `GoBack`, `GoHome` and `AppSwitch` are its buttons), `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 
 Every backend takes screenshots, and pauses for a fixed time. The capabilities:
 
@@ -278,6 +278,8 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 - `LinuxX11Backend` no longer shares the user's session bus, runtime directory and Wayland display with the application, as `LinuxWaylandBackend` already did not. An application that is already open is captured too; one that needs a service of the desktop session does not find it.
 - `Target` says what kind of thing it is: `Target::url("https://example.com")` for web backends, `Target::program("./app", &[])` for desktop ones, `Target::App("org.example.app".to_owned())` or `Target::Screen` for Android. In JSON: `{"url": "..."}`, `{"program": {"command": "...", "args": []}}`, `{"app": "..."}` and `"screen"`. A backend refuses the kinds it cannot open.
+- `LinuxWaylandBackend` runs `weston` by default, which shows the application alone and over the whole screen. For the former result, build it with `compositor: "cosmic-comp"`.
+- The X11 and Wayland backends no longer need libX11 and libXtst, and need `python3` only for the UI tree.
 - An external program that hangs ends the capture with an error: after a minute for small tools, after 15 minutes for encoding a clip or running a vision model.
 
 ## Upgrading from 0.2.0

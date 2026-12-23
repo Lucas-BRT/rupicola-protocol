@@ -24,17 +24,16 @@ const PYTHON3_TOOL: &str = "python3";
 #[cfg(all(unix, feature = "ffmpeg"))]
 const DBUS_DAEMON_TOOL: &str = "dbus-daemon";
 #[cfg(all(unix, feature = "ffmpeg"))]
-const WAYLAND_COMPOSITORS: [&str; 2] = ["cosmic-comp", "weston"];
+const WAYLAND_COMPOSITORS: [&str; 2] = ["weston", "cosmic-comp"];
 
 const PLAYWRIGHT_DEP: &str = "playwright (JACANA_PLAYWRIGHT_DIR)";
 const PLAYWRIGHT_GUIDANCE: &str = "Install Node.js and Playwright (`npm install playwright`), then set JACANA_PLAYWRIGHT_DIR (https://playwright.dev/docs/intro).";
 const CHROMIUM_DEP: &str = "chromium | google-chrome | brave | microsoft-edge";
 const CHROMIUM_GUIDANCE: &str = "Install a Chromium-family browser using your OS package manager (e.g. `apt install chromium`, `brew install --cask chromium`) or from https://www.chromium.org/getting-involved/download-chromium/.";
 #[cfg(all(unix, feature = "ffmpeg"))]
-const X11_GUIDANCE: &str = "Install Xvfb, ffmpeg, python3, libX11, and libXtst (e.g. `apt install xvfb ffmpeg python3 libx11-6 libxtst6`).";
+const X11_GUIDANCE: &str = "Install Xvfb and ffmpeg; for the UI tree and widgets by name, dbus-daemon, at-spi2-core and python3-gi (e.g. `apt install xvfb ffmpeg python3-gi at-spi2-core dbus`).";
 #[cfg(all(unix, feature = "ffmpeg"))]
-const WAYLAND_GUIDANCE: &str =
-    "Install Xvfb, ffmpeg, python3, dbus-daemon, and cosmic-comp or weston.";
+const WAYLAND_GUIDANCE: &str = "Install Xvfb, ffmpeg, python3, dbus-daemon, and weston (e.g. `apt install xvfb ffmpeg python3-gi at-spi2-core dbus weston`), or cosmic-comp.";
 #[cfg(unix)]
 const BROADWAY_GUIDANCE: &str =
     "Install gtk4-broadwayd (GTK4) and configure Playwright (Node.js + JACANA_PLAYWRIGHT_DIR).";
@@ -189,22 +188,23 @@ fn probe_wayland() -> BackendReport {
             missing.push(tool.to_owned());
         }
     }
-    let mut compositor_found = false;
-    for compositor in WAYLAND_COMPOSITORS {
-        if let Some(path) = Runtime::resolve_tool(Tool(compositor)) {
-            detected.push(path);
-            compositor_found = true;
-        }
+    let found = WAYLAND_COMPOSITORS.map(|name| Runtime::resolve_tool(Tool(name)));
+    // Only `cosmic-comp`: the backend has to be told to use it, and can do less.
+    let floating = found[0].is_none() && found[1].is_some();
+    if found.iter().all(Option::is_none) {
+        missing.push(WAYLAND_COMPOSITORS.join(" | "));
     }
-    if !compositor_found {
-        missing.push("cosmic-comp | weston".to_owned());
-    }
+    detected.extend(found.into_iter().flatten());
     BackendReport {
         id: "linux-wayland-nested".to_owned(),
         label: "Linux Wayland (Nested Compositor)".to_owned(),
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
-        capabilities: xvfb::COMPOSITED,
+        capabilities: if floating {
+            xvfb::COMPOSITED
+        } else {
+            xvfb::DIRECT
+        },
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: WAYLAND_GUIDANCE.to_owned(),

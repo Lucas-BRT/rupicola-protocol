@@ -26,4 +26,6 @@ pub(crate) mod traits;
 pub(crate) mod vision;
 pub(crate) mod web;
 #[cfg(all(unix, feature = "ffmpeg"))]
+pub(crate) mod x11;
+#[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod xvfb;

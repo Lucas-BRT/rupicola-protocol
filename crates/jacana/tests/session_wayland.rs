@@ -31,7 +31,7 @@ fn a_cosmic_app_is_captured_before_and_after_a_click() {
         "cosmic-comp",
         "cosmic-edit",
     ];
-    if !support::has_tools("wayland", &tools) {
+    if !support::has_tools("cosmic", &tools) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-wayland");
@@ -66,7 +66,10 @@ fn a_cosmic_app_is_captured_before_and_after_a_click() {
         ],
         allow_degraded: false,
     };
-    let backend = LinuxWaylandBackend::default();
+    let backend = LinuxWaylandBackend {
+        compositor: "cosmic-comp".to_owned(),
+        ..LinuxWaylandBackend::default()
+    };
     let bundle = run_plan(&backend, &plan, &out).unwrap();
     assert_eq!(bundle.checkpoints.len(), 2);
     for checkpoint in &bundle.checkpoints {

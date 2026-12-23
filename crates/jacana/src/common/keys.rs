@@ -1,10 +1,11 @@
-//! What the browser needs to know about a key press, as the Chrome `DevTools` Protocol's
-//! `Input.dispatchKeyEvent` takes it.
+//! The keys a plan can name, and what a browser, an X server and Android call them.
 //!
+//! A browser takes a press as the Chrome `DevTools` Protocol's `Input.dispatchKeyEvent` does.
 //! The protocol defaults the virtual key code to 0 and the text to empty, so an event with only a
 //! key name gives the browser nothing to type and no code for default actions such as Enter
 //! submitting a form or Tab moving the focus. The keys here follow a US keyboard layout.
 
+use crate::session::CaptureError;
 use serde_json::{Value, json};
 
 /// The `modifiers` bits of the protocol.
@@ -41,11 +42,51 @@ const NAMED: &[(&str, &str, u32, &str)] = &[
 const ALIASES: &[(&str, &str)] = &[
     ("Return", "Enter"),
     ("Esc", "Escape"),
+    ("Del", "Delete"),
     ("Space", " "),
+    ("Left", "ArrowLeft"),
+    ("Up", "ArrowUp"),
+    ("Right", "ArrowRight"),
+    ("Down", "ArrowDown"),
     ("Ctrl", "Control"),
     ("Cmd", "Meta"),
     ("Command", "Meta"),
+    ("Super", "Meta"),
 ];
+
+/// Keys by their X11 symbol and the end of their Android key code: `(key, symbol, KEYCODE_...)`.
+const DEVICE: &[(&str, u32, &str)] = &[
+    ("Enter", 0xff0d, "ENTER"),
+    ("Tab", 0xff09, "TAB"),
+    ("Escape", 0xff1b, "ESCAPE"),
+    ("Backspace", 0xff08, "DEL"),
+    ("Delete", 0xffff, "FORWARD_DEL"),
+    ("Insert", 0xff63, "INSERT"),
+    ("Home", 0xff50, "MOVE_HOME"),
+    ("End", 0xff57, "MOVE_END"),
+    ("PageUp", 0xff55, "PAGE_UP"),
+    ("PageDown", 0xff56, "PAGE_DOWN"),
+    ("ArrowLeft", 0xff51, "DPAD_LEFT"),
+    ("ArrowUp", 0xff52, "DPAD_UP"),
+    ("ArrowRight", 0xff53, "DPAD_RIGHT"),
+    ("ArrowDown", 0xff54, "DPAD_DOWN"),
+    (" ", 0x20, "SPACE"),
+    ("Shift", 0xffe1, "SHIFT_LEFT"),
+    ("Control", 0xffe3, "CTRL_LEFT"),
+    ("Alt", 0xffe9, "ALT_LEFT"),
+    ("Meta", 0xffeb, "META_LEFT"),
+];
+
+/// Buttons only a phone has, by the names the DOM gives them.
+const PHONE: &[(&str, &str)] = &[
+    ("GoBack", "BACK"),
+    ("GoHome", "HOME"),
+    ("AppSwitch", "APP_SWITCH"),
+];
+
+/// X11 symbol of F1; the others follow.
+#[cfg(all(unix, feature = "ffmpeg"))]
+const FUNCTION_SYMBOL: u32 = 0xffbe;
 
 /// Modifier keys pressed on their own: `(key, DOM code, virtual key code)`.
 const MODIFIER_KEYS: &[(&str, &str, u32)] = &[
@@ -84,6 +125,94 @@ const PRINTABLE: &[(char, char, &str, u32)] = &[
 const FUNCTION_KEY_BASE: u32 = 111;
 const FUNCTION_KEYS: u32 = 12;
 
+/// The name this module knows `key` by: names are matched in any case, characters as they are.
+pub(crate) fn canonical(key: &str) -> &str {
+    if key.chars().count() == 1 {
+        return key;
+    }
+    let key = ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(key))
+        .map_or(key, |(_, key)| key);
+    DEVICE
+        .iter()
+        .map(|(name, ..)| *name)
+        .chain(PHONE.iter().map(|(name, _)| *name))
+        .find(|name| name.eq_ignore_ascii_case(key))
+        .unwrap_or(key)
+}
+
+/// The names of the modifier keys that `modifiers` lists.
+///
+/// # Errors
+///
+/// A target error for a name that is not one.
+pub(crate) fn modifiers(modifiers: &[String]) -> Result<Vec<&'static str>, CaptureError> {
+    modifiers
+        .iter()
+        .map(|name| {
+            MODIFIER_KEYS
+                .iter()
+                .find(|(key, ..)| *key == canonical(name))
+                .map(|(key, ..)| *key)
+                .ok_or_else(|| CaptureError::target(format!("`{name}` is not a modifier key")))
+        })
+        .collect()
+}
+
+/// The number of a function key, from 1.
+fn function_number(key: &str) -> Option<u32> {
+    let number = key.strip_prefix(['F', 'f'])?.parse().ok()?;
+    (1..=FUNCTION_KEYS).contains(&number).then_some(number)
+}
+
+fn not_a_key(key: &str) -> CaptureError {
+    CaptureError::target(format!("`{key}` is not a key this backend has"))
+}
+
+/// The X11 symbol of `key`, a name or a character.
+///
+/// # Errors
+///
+/// A target error for a name that is not a key.
+#[cfg(all(unix, feature = "ffmpeg"))]
+pub(crate) fn x11_symbol(key: &str) -> Result<u32, CaptureError> {
+    let name = canonical(key);
+    let mut characters = name.chars();
+    let only = characters.next().filter(|_| characters.next().is_none());
+    DEVICE
+        .iter()
+        .find(|(known, ..)| *known == name)
+        .map(|(_, symbol, _)| *symbol)
+        .or_else(|| function_number(name).map(|number| FUNCTION_SYMBOL + number - 1))
+        .or_else(|| only.and_then(crate::common::x11::symbol_of))
+        .ok_or_else(|| not_a_key(key))
+}
+
+/// The Android key code of `key`: a name, a letter or a digit.
+///
+/// # Errors
+///
+/// A target error for a key Android has no code for.
+pub(crate) fn android_code(key: &str) -> Result<String, CaptureError> {
+    let name = canonical(key);
+    let word = DEVICE
+        .iter()
+        .find(|(known, ..)| *known == name)
+        .map(|(_, _, code)| (*code).to_owned())
+        .or_else(|| {
+            let phone = PHONE.iter().find(|(known, _)| *known == name);
+            phone.map(|(_, code)| (*code).to_owned())
+        })
+        .or_else(|| function_number(name).map(|number| format!("F{number}")))
+        .or_else(|| {
+            let plain = name.len() == 1 && name.bytes().all(|byte| byte.is_ascii_alphanumeric());
+            plain.then(|| name.to_ascii_uppercase())
+        })
+        .ok_or_else(|| not_a_key(key))?;
+    Ok(format!("KEYCODE_{word}"))
+}
+
 /// One key, described the way the browser takes it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct KeyPress {
@@ -98,21 +227,16 @@ impl KeyPress {
     /// The press of `key`, a name such as `Enter`, `ArrowDown` or `F5`, or a character, with
     /// `shift` held. `None` for a name that is not a key.
     pub(crate) fn parse(key: &str, shift: bool) -> Option<Self> {
-        let key = ALIASES
-            .iter()
-            .find(|(alias, _)| *alias == key)
-            .map_or(key, |(_, key)| key);
+        let key = canonical(key);
         if let Some((key, code, virtual_key, text)) = NAMED.iter().find(|named| named.0 == key) {
             return Some(Self::new(key, code, *virtual_key, text, 0));
         }
         if let Some((key, code, virtual_key)) = MODIFIER_KEYS.iter().find(|named| named.0 == key) {
             return Some(Self::new(key, code, *virtual_key, "", LEFT));
         }
-        if let Some(number) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok())
-            && (1..=FUNCTION_KEYS).contains(&number)
-        {
+        if let Some(number) = function_number(key) {
             let code = format!("F{number}");
-            return Some(Self::new(key, &code, FUNCTION_KEY_BASE + number, "", 0));
+            return Some(Self::new(&code, &code, FUNCTION_KEY_BASE + number, "", 0));
         }
         let mut chars = key.chars();
         let (Some(character), None) = (chars.next(), chars.next()) else {
@@ -305,6 +429,36 @@ mod tests {
         assert_eq!(up["type"], "keyUp");
         assert_eq!(up["windowsVirtualKeyCode"], 13);
         assert!(up.get("text").is_none());
+    }
+
+    #[test]
+    fn a_key_goes_by_its_names_in_any_case_on_every_backend() {
+        assert_eq!(press("enter"), press("Return"));
+        assert_eq!(press("left"), press("ArrowLeft"));
+        assert_eq!(press("f5"), press("F5"));
+        assert_eq!(android_code("Backspace").unwrap(), "KEYCODE_DEL");
+        assert_eq!(android_code("GoBack").unwrap(), "KEYCODE_BACK");
+        assert_eq!(android_code("a").unwrap(), "KEYCODE_A");
+        assert!(android_code("é").is_err());
+        let held = modifiers(&["ctrl".to_owned(), "SHIFT".to_owned()]).unwrap();
+        assert_eq!(held, ["Control", "Shift"]);
+        assert!(modifiers(&["Enter".to_owned()]).is_err());
+    }
+
+    #[cfg(all(unix, feature = "ffmpeg"))]
+    #[test]
+    fn x11_symbols_of_names_and_characters() {
+        for (key, symbol) in [
+            ("Escape", 0xff1b),
+            ("F12", 0xffc9),
+            ("Space", 0x20),
+            ("k", 0x6b),
+            ("K", 0x4b),
+            ("cmd", 0xffeb),
+        ] {
+            assert_eq!(x11_symbol(key).unwrap(), symbol, "{key}");
+        }
+        assert!(x11_symbol("NoSuchKey").is_err());
     }
 
     #[test]

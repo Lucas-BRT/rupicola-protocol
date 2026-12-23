@@ -28,8 +28,11 @@ def activate(app):
     hover.connect("enter", lambda *_: status.set_label("hovered"))
     button.add_controller(hover)
 
+    entry = Gtk.Entry()
+    entry.connect("changed", lambda changed: status.set_label(changed.get_text()))
+
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
-    for widget in (button, status, Gtk.Entry()):
+    for widget in (button, status, entry):
         box.append(widget)
     window = Gtk.ApplicationWindow(application=app, title="Conformance", child=box)
     window.set_default_size(300, 200)

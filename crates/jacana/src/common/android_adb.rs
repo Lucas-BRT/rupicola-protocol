@@ -7,6 +7,7 @@ use crate::backend::artifacts::Artifacts;
 use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
 use crate::backend::tool::Tool;
 use crate::backend::tree_query;
+use crate::common::keys;
 use crate::common::runtime::{Child, Runtime, TOOL_LIMIT, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
@@ -15,6 +16,7 @@ use crate::session::{
 };
 use jacana_protocol::{UiAction, UiSnapshot};
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Longest a wait condition may take when the environment sets no limit, in milliseconds.
@@ -36,6 +38,7 @@ impl AndroidAdbBackend {
     /// What a session on a device can do.
     pub(crate) const CAPABILITIES: Capabilities = Capabilities::of(&[
         Capability::Pointer,
+        Capability::Keyboard,
         Capability::Widgets,
         Capability::Waits,
         Capability::UiTree,
@@ -115,7 +118,8 @@ impl AndroidSession {
     fn unsupported() -> CaptureError {
         CaptureError::environment(
             "the Android backend only does click, double-click, right-click (a long press), \
-             click-at, drag, swipe, scroll without a target and wait-ms",
+             click-at, drag, swipe, scroll without a target, press-key, type-text without a target \
+             and wait-ms",
         )
     }
 
@@ -181,17 +185,51 @@ impl AndroidSession {
         png_size(png).ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))
     }
 
-    fn tap_px(&self, x: i32, y: i32) -> Result<(), CaptureError> {
-        let cmd = self.backend.tap(x, y);
-        let status = Runtime::status(cmd)
-            .map_err(|e| CaptureError::environment(format!("run {ADB} input tap: {e}")))?;
+    fn input(command: Command) -> Result<(), CaptureError> {
+        let status = Runtime::status(command)
+            .map_err(|e| CaptureError::environment(format!("run {ADB} input: {e}")))?;
         if status.success() {
             Ok(())
         } else {
             Err(CaptureError::target(format!(
-                "adb input tap exited with {status}"
+                "adb input exited with {status}"
             )))
         }
+    }
+
+    fn press_key(&self, key: &str, modifiers: &[String]) -> Result<(), CaptureError> {
+        let mut codes = keys::modifiers(modifiers)?
+            .into_iter()
+            .map(keys::android_code)
+            .collect::<Result<Vec<_>, _>>()?;
+        codes.push(keys::android_code(key)?);
+        Self::input(self.backend.press(&codes))
+    }
+
+    /// Types `text` into what has the focus. Android only takes printable ASCII this way.
+    fn type_text(&self, text: &str) -> Result<(), CaptureError> {
+        if let Some(other) = text.chars().find(|c| !matches!(c, ' '..='~' | '\n' | '\t')) {
+            return Err(CaptureError::target(format!(
+                "Android's input tool cannot type {other:?}"
+            )));
+        }
+        for part in text.split_inclusive(['\n', '\t']) {
+            let line = part.trim_end_matches(['\n', '\t']);
+            // A typed `%s` would come out as a space, so its two characters go apart.
+            for piece in line.split_inclusive('%').filter(|piece| !piece.is_empty()) {
+                Self::input(self.backend.text(piece))?;
+            }
+            match part.chars().last() {
+                Some('\n') => self.press_key("Enter", &[])?,
+                Some('\t') => self.press_key("Tab", &[])?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn tap_px(&self, x: i32, y: i32) -> Result<(), CaptureError> {
+        Self::input(self.backend.tap(x, y))
     }
 
     fn swipe_logical(
@@ -341,6 +379,8 @@ impl CaptureSession for AndroidSession {
                 dx,
                 dy,
             } => self.scroll(*dx, *dy),
+            UiAction::PressKey { key, modifiers } => self.press_key(key, modifiers),
+            UiAction::TypeText { target_id, text } if target_id.is_empty() => self.type_text(text),
             UiAction::ClickAt { x, y } => self.tap_px(self.to_device_px(*x), self.to_device_px(*y)),
             UiAction::Swipe {
                 from,

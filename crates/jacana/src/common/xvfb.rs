@@ -8,11 +8,12 @@ use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
 use crate::backend::session_bus::{BUS_CONFIG, BUS_CONFIG_FILE, RUNTIME_DIR, SessionBus};
 use crate::backend::tree_query;
 use crate::backend::xvfb::{
-    BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
-    Screen, XVFB_POLL_MS, XVFB_POLLS,
+    BUTTON_LEFT, BUTTON_RIGHT, Input, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS, Screen,
+    XVFB_POLL_MS, XVFB_POLLS,
 };
 use crate::common::runtime::{Child, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
+use crate::common::x11::X11;
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, DEFAULT_SCALE,
     EffectiveEnvironment, Environment, ErrorClass, UiTreeMode, WaitCondition,
@@ -32,12 +33,13 @@ const MULTI_CLICK: Duration = Duration::from_millis(500);
 /// tree is relative to the window, so where a widget is on screen is not known.
 pub(crate) const COMPOSITED: Capabilities = Capabilities::of(&[
     Capability::Pointer,
+    Capability::Keyboard,
     Capability::Waits,
     Capability::UiTree,
     Capability::Video,
 ]);
-/// What a session can do when the target draws straight on the display. No window manager runs
-/// there, so its window is at the origin.
+/// What a session can do when the target's window is at the origin: without a window manager on
+/// X11, and with a compositor that shows nothing else on Wayland.
 pub(crate) const DIRECT: Capabilities = COMPOSITED
     .with(Capability::Widgets)
     .with(Capability::Hover)
@@ -54,7 +56,8 @@ pub(crate) struct XvfbSession {
     /// Everything started for the session, in start order; stopped in reverse.
     processes: Vec<Child>,
     recording: Option<Child>,
-    pointer: [i32; 2],
+    pointer: [i16; 2],
+    x11: X11,
     scratch: Option<PathBuf>,
     effective_environment: EffectiveEnvironment,
     capabilities: Capabilities,
@@ -62,6 +65,9 @@ pub(crate) struct XvfbSession {
     atspi_address: Option<String>,
     /// When a button was last pressed.
     last_press: Option<Instant>,
+    /// Whether a compositor stands between the display and the target, with a keyboard layout of
+    /// its own that cannot be added to.
+    nested: bool,
     /// Whether the plan wants the tree with each screenshot.
     tree: bool,
     timeout_ms: u64,
@@ -88,9 +94,11 @@ impl XvfbSession {
         let viewport = environment.viewport;
         let (xvfb, display) = Self::start_server(display_num, viewport)?;
         let screen = Screen::new(display, viewport);
+        let x11 = X11::connect(display)?;
         Ok(Self {
             pointer: screen.center(),
             screen,
+            x11,
             artifacts: Artifacts::new(out),
             processes: vec![xvfb],
             recording: None,
@@ -107,6 +115,7 @@ impl XvfbSession {
             capabilities: backend.capabilities(),
             atspi_address: None,
             last_press: None,
+            nested: false,
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
             timeout_ms: environment.timeout_ms.unwrap_or(WAIT_TIMEOUT_MS),
         })
@@ -165,6 +174,16 @@ impl XvfbSession {
     /// The directory files are written to.
     pub(crate) fn out(&self) -> &Path {
         self.artifacts.dir()
+    }
+
+    /// Tells the session that a compositor now runs on its display, and gives it the keyboard.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when the X server does not answer.
+    pub(crate) fn nest(&mut self) -> Result<(), CaptureError> {
+        self.nested = true;
+        self.x11.focus()
     }
 
     /// Hands a process to the session, which stops it on finish or drop.
@@ -295,6 +314,7 @@ impl XvfbSession {
             ));
         }
         let at = tree_query::center(&self.read_tree()?, target_id)?;
+        let at = at.map(|pixel| i16::try_from(pixel).unwrap_or(i16::MAX));
         self.pointer_input(at, button, repeats)
     }
 
@@ -316,7 +336,7 @@ impl XvfbSession {
     /// Moves the pointer to `at`, then presses `button` `repeats` times (0 = only move).
     fn pointer_input(
         &mut self,
-        at: [i32; 2],
+        at: [i16; 2],
         button: u8,
         repeats: u32,
     ) -> Result<(), CaptureError> {
@@ -325,30 +345,11 @@ impl XvfbSession {
         {
             thread::sleep(MULTI_CLICK.saturating_sub(last.elapsed()));
         }
-        let status = Runtime::status(self.screen.pointer(at, button, repeats))
-            .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
-        if !status.success() {
-            return Err(Screen::pointer_failed(status));
-        }
+        self.x11.click(at, button, repeats)?;
         if repeats > 0 {
             self.last_press = Some(Instant::now());
         }
         self.pointer = at;
-        Ok(())
-    }
-
-    fn drag_pointer(
-        &mut self,
-        from: [i32; 2],
-        to: [i32; 2],
-        steps: u32,
-    ) -> Result<(), CaptureError> {
-        let status = Runtime::status(self.screen.drag(from, to, steps))
-            .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
-        if !status.success() {
-            return Err(Screen::pointer_failed(status));
-        }
-        self.pointer = to;
         Ok(())
     }
 
@@ -394,17 +395,21 @@ impl CaptureSession for XvfbSession {
             UiAction::Hover { target_id } => return self.pointer_on(target_id, 0, 0),
             _ => {}
         }
-        for step in Screen::moves(action, self.pointer)? {
+        for step in Screen::input(action, self.pointer)? {
             match step {
-                PointerMove::Input {
+                Input::Click {
                     at,
                     button,
                     repeats,
                 } => self.pointer_input(at, button, repeats)?,
-                PointerMove::Drag { from, to, steps } => {
-                    self.drag_pointer(from, to, steps)?;
+                Input::Drag { path } => {
+                    self.x11.drag(&path, BUTTON_LEFT)?;
+                    self.pointer = path.last().copied().unwrap_or(self.pointer);
                 }
-                PointerMove::Pause { ms } => Runtime::sleep(ms),
+                Input::Keys { symbols, held } => {
+                    self.x11.press(&symbols, &held, !self.nested)?;
+                }
+                Input::Pause { ms } => Runtime::sleep(ms),
             }
         }
         Ok(())

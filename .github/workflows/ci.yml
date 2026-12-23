@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            xvfb libxtst6 dbus at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0
+            xvfb weston dbus at-spi2-core python3-gi gir1.2-gtk-4.0 gir1.2-atspi-2.0
       - name: Install ffmpeg
         if: runner.os != 'macOS'
         shell: bash
@@ -98,7 +98,7 @@ jobs:
           JACANA_REQUIRE_BROWSER: ${{ runner.os != 'macOS' && '1' || '' }}
           JACANA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}
           # Likewise for every test of these backends.
-          JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,x11,playwright,firefox' || runner.os == 'Windows' && 'cdp' || '' }}
+          JACANA_REQUIRE_BACKENDS: ${{ runner.os == 'Linux' && 'cdp,x11,wayland,playwright,firefox' || runner.os == 'Windows' && 'cdp' || '' }}
       - name: Download and run the vendored ffmpeg
         if: runner.os != 'macOS'
         run: cargo nextest run --locked -p jacana --lib --features ffmpeg-vendored ffmpeg::

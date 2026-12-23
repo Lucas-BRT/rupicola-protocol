@@ -15,7 +15,7 @@ use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
 use crate::backend::web_driver::Frame;
 #[cfg(not(unix))]
 use crate::common::cdp_ws::{WsClient, wait_for_devtools_url};
-use crate::common::keys::{KeyPress, SHIFT};
+use crate::common::keys::{self, KeyPress, SHIFT};
 use crate::common::runtime::{Child, ReadMessage, Runtime, WORK_LIMIT};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
@@ -750,7 +750,7 @@ impl CdpSession {
     }
 
     fn perform_press_key(&mut self, key: &str, modifiers: &[String]) -> Result<(), CaptureError> {
-        let mods = Self::modifier_mask(modifiers);
+        let mods = Self::modifier_mask(modifiers)?;
         let press = KeyPress::parse(key, mods & SHIFT != 0)
             .ok_or_else(|| CaptureError::target(format!("`{key}` is not a key")))?;
         self.request(true, "Input.dispatchKeyEvent", press.down(mods))?;
@@ -758,18 +758,16 @@ impl CdpSession {
         Ok(())
     }
 
-    fn modifier_mask(modifiers: &[String]) -> u32 {
-        let mut mask = 0_u32;
-        for m in modifiers {
-            match m.to_ascii_lowercase().as_str() {
-                "alt" => mask |= 1,
-                "control" | "ctrl" => mask |= 2,
-                "meta" | "command" | "cmd" => mask |= 4,
-                "shift" => mask |= 8,
-                _ => {}
-            }
-        }
-        mask
+    fn modifier_mask(modifiers: &[String]) -> Result<u32, CaptureError> {
+        let bits = keys::modifiers(modifiers)?
+            .into_iter()
+            .map(|name| match name {
+                "Alt" => 1,
+                "Control" => 2,
+                "Meta" => 4,
+                _ => SHIFT,
+            });
+        Ok(bits.fold(0, |mask, bit| mask | bit))
     }
 
     fn save_screenshot(&mut self, id: &str, full_page: bool) -> Result<Checkpoint, CaptureError> {

@@ -184,6 +184,28 @@ impl AndroidAdbBackend {
         command
     }
 
+    /// Presses the keys `codes` name, together when there are several (Android 13 or later).
+    pub(crate) fn press(&self, codes: &[String]) -> Command {
+        let mut command = self.adb();
+        let input = if codes.len() > 1 {
+            "keycombination"
+        } else {
+            "keyevent"
+        };
+        command.args(["shell", "input", input]).args(codes);
+        command
+    }
+
+    /// Types `text`, printable ASCII, into what has the focus.
+    pub(crate) fn text(&self, text: &str) -> Command {
+        // What follows `shell` goes through a shell on the device, and `input` reads `%s` as a
+        // space.
+        let quoted = text.replace('\'', r"'\''").replace(' ', "%s");
+        let mut command = self.adb();
+        command.args(["shell", "input", "text", &format!("'{quoted}'")]);
+        command
+    }
+
     /// Records the screen until interrupted.
     pub(crate) fn record(&self) -> Command {
         let mut command = self.adb();
@@ -258,6 +280,15 @@ mod tests {
                 "200",
                 "300"
             ]
+        );
+    }
+
+    #[test]
+    fn text_is_quoted_for_the_shell_of_the_device() {
+        let command = AndroidAdbBackend::default().text("it's; $HOME");
+        assert_eq!(
+            command.get_args().last().and_then(|text| text.to_str()),
+            Some(r"'it'\''s;%s$HOME'")
         );
     }
 
