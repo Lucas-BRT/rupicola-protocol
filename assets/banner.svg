@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-label="jacana">
+  <title>jacana</title>
+  <rect width="1280" height="400" rx="20" fill="#DDEBD9"/>
+  <g fill="none" stroke="#1F1B24" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M112 167v88a26 26 0 0 1-26 26h-6"/><path d="M226 205a38 38 0 1 0-76 0 38 38 0 0 0 76 0M226 167v76"/><path d="M329 178a38 38 0 1 0 0 54"/><path d="M444 205a38 38 0 1 0-76 0 38 38 0 0 0 76 0M444 167v76"/><path d="M484 243v-76M484 203a36 36 0 0 1 72 0v40"/><path d="M672 205a38 38 0 1 0-76 0 38 38 0 0 0 76 0M672 167v76"/></g>
+  <circle cx="112" cy="128" r="13" fill="#E0452F"/>
+  <clipPath id="b"><rect width="1280" height="400" rx="20"/></clipPath>
+  <g clip-path="url(#b)">
+    <path transform="translate(770 372) scale(130 26)" d="M0 0 -.3 -.954A1 1 0 1 0 .12 -.993z" fill="#A9CFB4"/>
+    <path transform="translate(1215 268) scale(120 24)" d="M0 0 -.3 -.954A1 1 0 1 0 .12 -.993z" fill="#A9CFB4"/>
+    <path transform="translate(965 322) scale(170 36)" d="M0 0 -.3 -.954A1 1 0 1 0 .12 -.993z" fill="#2F8F68"/>
+  </g>
+  <g transform="translate(815 40) scale(1.32)">
+  <g fill="none" stroke="#8FB0B3" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M100 138 84 168l-8 34M44 203l32-1 42 -4M76 202l34 13"/>
+    <path d="M124 138l22 28 2 32M124 200l24-2 46-3M148 198l38 14"/>
+  </g>
+  <path d="M30 122C62 90 108 80 138 88c10-10 12-24 12-38a23 23 0 0 1 46 0c0 22-12 32-16 52-6 30-36 46-70 42-30-3-56-10-80-22z" fill="#16131A"/>
+  <path d="M22 118c36-20 84-28 116-10-8 24-40 32-68 27-20-4-36-10-48-17z" fill="#8A3520"/>
+  <path d="M44 128c30 12 66 10 90-12-10 20-38 24-60 20-12-2-22-5-30-8z" fill="#F4C430"/>
+  <path d="M192 42l36 13q3 2 0 4l-36 7z" fill="#F4C430"/>
+  <path d="M184 30c10-1 16 10 13 27-9-3-16-15-13-27z" fill="#E0452F"/>
+  <circle cx="175" cy="48" r="4" fill="#fff"/>
+  </g>
+</svg>

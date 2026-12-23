@@ -1,3 +1,5 @@
+<img src="assets/banner.svg" alt="A jacana, a long-toed bird, walking on a lily pad" width="100%">
+
 # jacana
 
 One Rust library to observe, drive and capture graphical interfaces: web pages, Linux desktop applications and Android devices, behind a single session contract.

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="jacana">
+  <title>jacana</title>
+  <clipPath id="pad"><circle cx="116" cy="120" r="93"/></clipPath>
+  <path d="M120 122 216.500 80.200A105 105 0 1 0 216.500 159.800z" fill="#2F8F68"/>
+  <path clip-path="url(#pad)" d="M58 240c0-52 16-70 16-114a46 46 0 0 1 92 0c0 42-20 58-16 114z" fill="#1F1B24"/>
+  <path d="M158 100l72 20q5 2 0 5l-72 17z" fill="#F4C430"/>
+  <path d="M142 78c24-1 36 23 27 58-20-7-34-32-27-58z" fill="#E0452F"/>
+  <circle cx="121" cy="113" r="9.500" fill="#fff"/>
+</svg>
