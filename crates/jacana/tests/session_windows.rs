@@ -7,7 +7,7 @@ mod support;
 mod win32_app;
 
 use jacana::session::{Environment, ErrorClass, Plan, Step, Target, UiTreeMode, WaitCondition};
-use jacana::{WindowsDesktopBackend, run_plan};
+use jacana::{CaptureBackend, WindowsDesktopBackend, run_plan};
 use jacana_protocol::{SnapshotSource, UiAction};
 use std::fs;
 use std::path::Path;
@@ -45,6 +45,16 @@ fn plan(target: Target, steps: Vec<Step>) -> Plan {
 fn png_size(path: &Path) -> [u32; 2] {
     let png = fs::read(path).unwrap();
     [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()))
+}
+
+/// What a new session on the application sees, to say why a wait failed.
+fn look(out: &Path) -> String {
+    let plan = plan(win32_app::target(), Vec::new());
+    let mut session = WindowsDesktopBackend
+        .start(&plan.target, &plan.environment, out)
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(CLIP_MS));
+    format!("{:#?}", session.observe().map(|tree| tree.flatten_boxes()))
 }
 
 #[test]
@@ -85,7 +95,7 @@ fn windows_desktop_gives_screenshots_and_clips_and_stops_the_application() {
         &plan(win32_app::target(), steps),
         &out,
     )
-    .unwrap();
+    .unwrap_or_else(|error| panic!("{error}; the window shows {}", look(&out)));
 
     assert!(
         !is_the_window_open(),
