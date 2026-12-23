@@ -1,13 +1,49 @@
-//! The Chromium CDP backend as a session (without Playwright).
+//! What a page sees and shows in a session, in every browser.
+
+#[macro_use]
+mod support;
 
 use jacana::{
-    CdpBackend, run_plan,
+    CaptureBackend, run_plan,
     session::{Environment, NetworkPolicy, Plan, Step, Target, UiTreeMode, WaitCondition},
 };
 use jacana_protocol::{CoordinateSpace, UiAction};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::process::Command;
+
+in_every_browser!(
+    gestures_reach_the_page_as_a_person_makes_them,
+    a_dropped_session_leaves_nothing_behind,
+    click_activates_delegated_and_normal_navigation_links,
+    settles_cross_document_view_transition_before_next_click,
+    supports_actions_wait_and_full_page,
+    keeps_recording_compositor_frames_while_waiting_for_text,
+    key_presses_type_move_focus_and_submit,
+    clip_keeps_the_static_tail_until_the_recording_stops,
+    records_video_clip,
+    reports_effective_environment_and_hidpi_snapshot_scale,
+    text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively,
+    applies_environment_zoom_timezone_and_locale,
+    clicks_navigate_the_authenticated_local_panel_when_configured,
+);
+
+/// Chromium sends each frame its compositor shows, and none while nothing moves.
+mod chromium_frames {
+    #[test]
+    fn records_compositor_frames_at_the_requested_interval_during_actions() {
+        if let Some(backend) = crate::support::chromium() {
+            super::records_compositor_frames_at_the_requested_interval_during_actions(&backend);
+        }
+    }
+
+    #[test]
+    fn warns_when_idle_page_falls_below_requested_fps() {
+        if let Some(backend) = crate::support::chromium() {
+            super::warns_when_idle_page_falls_below_requested_fps(&backend);
+        }
+    }
+}
 
 const VIEWPORT_HEIGHT: u32 = 600;
 const PNG_IHDR_HEIGHT_OFFSET: usize = 20;
@@ -16,7 +52,7 @@ const STATIC_TAIL_MS: u64 = 800;
 
 const HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP Test</title></head>
+<head><meta charset="utf-8"><title>Test</title></head>
 <body style="margin:0;height:1800px;">
   <button id="toggle" onclick="document.getElementById('status').textContent='clicked'">Toggle</button>
   <input id="name" type="text" />
@@ -41,7 +77,7 @@ const ANIMATED_HTML: &str = r#"<!doctype html>
 
 const NAVIGATION_HTML: &str = r##"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP navigation</title></head>
+<head><meta charset="utf-8"><title>navigation</title></head>
 <body>
   <style>
     @view-transition { navigation: auto; }
@@ -66,13 +102,13 @@ const NAVIGATION_HTML: &str = r##"<!doctype html>
 
 const NAVIGATION_RESULT_HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP navigation result</title></head>
+<head><meta charset="utf-8"><title>navigation result</title></head>
 <body><main id="next-page">Document navigation completed</main></body>
 </html>"#;
 
 const TRANSITION_SOURCE_HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP transition source</title>
+<head><meta charset="utf-8"><title>transition source</title>
 <style>
   @view-transition { navigation: auto; }
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 500ms; }
@@ -82,7 +118,7 @@ const TRANSITION_SOURCE_HTML: &str = r#"<!doctype html>
 
 const TRANSITION_DASHBOARD_HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP transition dashboard</title>
+<head><meta charset="utf-8"><title>transition dashboard</title>
 <style>
   @view-transition { navigation: auto; }
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 500ms; }
@@ -92,33 +128,13 @@ const TRANSITION_DASHBOARD_HTML: &str = r#"<!doctype html>
 
 const TRANSITION_PROJECTS_HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP transition projects</title></head>
+<head><meta charset="utf-8"><title>transition projects</title></head>
 <body><main id="projects-done">Projects route completed</main></body>
 </html>"#;
-
-/// Whether a missing browser is a failure instead of a skip, as it is in CI.
-fn browser_required() -> bool {
-    std::env::var_os("JACANA_REQUIRE_BROWSER").is_some_and(|value| !value.is_empty())
-        || deps_required()
-}
 
 /// Whether missing tools (like `ffmpeg` / `ffprobe`) are a failure instead of a skip.
 fn deps_required() -> bool {
     std::env::var_os("JACANA_REQUIRE_DEPS").is_some_and(|value| !value.is_empty())
-}
-
-/// The browser to test with; `None` skips the test when none is installed, unless
-/// `JACANA_REQUIRE_BROWSER` or `JACANA_REQUIRE_DEPS` is set.
-fn browser() -> Option<CdpBackend> {
-    let backend = CdpBackend::discover();
-    assert!(
-        backend.is_some() || !browser_required(),
-        "no Chromium-family browser found, and JACANA_REQUIRE_BROWSER is set"
-    );
-    if backend.is_none() {
-        eprintln!("SKIP: no Chromium-family browser found");
-    }
-    backend
 }
 
 fn require_tool(tool: &str) -> bool {
@@ -167,33 +183,29 @@ const FETCH_DURING_DELAY_HTML: &str = r#"<!doctype html>
 </html>"#;
 
 /// The network policy decides on each request of the page, also while the plan only waits.
+/// `through` is the backend that runs the program it gets, `fixtures/<script>` in front of
+/// `browser`.
 #[cfg(unix)]
-#[test]
-fn cdp_answers_requests_of_the_page_during_a_delay() {
+fn answers_requests_of_the_page_during_a_delay<B: CaptureBackend>(
+    script: &str,
+    browser: &std::path::Path,
+    through: impl Fn(std::path::PathBuf) -> B,
+) {
     /// Public, so the policy lets it through; the proxy keeps it on this machine.
     const PUBLIC_URL: &str = "http://1.1.1.1/";
     /// Longer than the second the page calls late.
     const DELAY_MS: u64 = 2_000;
 
-    let Some(mut backend) = browser() else {
-        return;
-    };
     let (url, _srv) = serve_pages(vec![("/", FETCH_DURING_DELAY_HTML), ("/data", "data")]);
-    let out = std::env::temp_dir().join("jacana-cdp-delay-test");
+    let out = support::out_dir(&format!("delay-test-{script}"));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     // Copied, not written: running a file this process has open for writing fails.
-    let browser = out.join("browser");
-    std::fs::copy(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/proxied_browser.sh"
-        ),
-        &browser,
-    )
-    .unwrap();
+    let wrapper = out.join("browser");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures.join(script), &wrapper).unwrap();
     std::fs::set_permissions(
-        &browser,
+        &wrapper,
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
@@ -201,12 +213,12 @@ fn cdp_answers_requests_of_the_page_during_a_delay() {
         out.join("browser.conf"),
         format!(
             "browser='{}'\nproxy='{}'\n",
-            backend.browser_bin.display(),
+            browser.display(),
             url.trim_end_matches('/')
         ),
     )
     .unwrap();
-    backend.browser_bin = browser;
+    let backend = through(wrapper);
 
     let mut environment = Environment::new([800, VIEWPORT_HEIGHT]);
     environment.warmup_ms = 0;
@@ -230,6 +242,30 @@ fn cdp_answers_requests_of_the_page_during_a_delay() {
     };
     run_plan(&backend, &plan, &out.join("capture")).unwrap();
     let _ = std::fs::remove_dir_all(&out);
+}
+
+#[cfg(unix)]
+#[test]
+fn chromium_answers_requests_of_the_page_during_a_delay() {
+    if let Some(found) = support::chromium() {
+        answers_requests_of_the_page_during_a_delay(
+            "proxied_chromium.sh",
+            &found.browser_bin,
+            jacana::CdpBackend::new,
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn firefox_answers_requests_of_the_page_during_a_delay() {
+    if let Some(found) = support::firefox() {
+        answers_requests_of_the_page_during_a_delay(
+            "proxied_firefox.sh",
+            &found.browser_bin,
+            jacana::FirefoxBackend::new,
+        );
+    }
 }
 
 fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread::JoinHandle<()>) {
@@ -266,17 +302,12 @@ fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread
     (format!("http://127.0.0.1:{port}/"), handle)
 }
 
-#[test]
-fn cdp_click_activates_delegated_and_normal_navigation_links() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn click_activates_delegated_and_normal_navigation_links(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_pages(vec![
         ("/", NAVIGATION_HTML),
         ("/next", NAVIGATION_RESULT_HTML),
     ]);
-    let out = std::env::temp_dir().join("jacana-cdp-navigation-test");
+    let out = support::out_dir(&format!("{}-navigation-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -316,22 +347,18 @@ fn cdp_click_activates_delegated_and_normal_navigation_links() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     assert_eq!(bundle.checkpoints.len(), 1);
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_settles_cross_document_view_transition_before_next_click() {
-    let Some(backend) = browser() else {
-        return;
-    };
+fn settles_cross_document_view_transition_before_next_click(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_pages(vec![
         ("/", TRANSITION_SOURCE_HTML),
         ("/dashboard", TRANSITION_DASHBOARD_HTML),
         ("/projects", TRANSITION_PROJECTS_HTML),
     ]);
-    let out = std::env::temp_dir().join("jacana-cdp-view-transition-settle-test");
+    let out = support::out_dir(&format!("{}-view-transition-settle-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     let mut env = Environment::new([800, VIEWPORT_HEIGHT]);
@@ -359,12 +386,11 @@ fn cdp_settles_cross_document_view_transition_before_next_click() {
         ],
         allow_degraded: false,
     };
-    run_plan(&backend, &plan, &out).unwrap();
+    run_plan(backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
+fn clicks_navigate_the_authenticated_local_panel_when_configured(backend: &dyn CaptureBackend) {
     let (Ok(panel_url), Ok(handle), Ok(password)) = (
         std::env::var("RUPICOLA_PANEL_URL"),
         std::env::var("RUPICOLA_DEMO_HANDLE"),
@@ -372,10 +398,7 @@ fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
     ) else {
         return;
     };
-    let Some(backend) = browser() else {
-        return;
-    };
-    let out = std::env::temp_dir().join("jacana-cdp-panel-navigation-test");
+    let out = support::out_dir(&format!("{}-panel-navigation-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     let mut env = Environment::new([1280, 800]);
@@ -451,18 +474,13 @@ fn cdp_clicks_navigate_the_authenticated_local_panel_when_configured() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).unwrap();
+    run_plan(backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_supports_actions_wait_and_full_page_without_playwright() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn supports_actions_wait_and_full_page(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_html();
-    let out = std::env::temp_dir().join("jacana-cdp-test");
+    let out = support::out_dir(&format!("{}-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -502,7 +520,7 @@ fn cdp_supports_actions_wait_and_full_page_without_playwright() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     assert_eq!(bundle.checkpoints.len(), 1);
     let cp = &bundle.checkpoints[0];
     assert!(
@@ -521,17 +539,15 @@ fn cdp_supports_actions_wait_and_full_page_without_playwright() {
 /// At most one in this many raw frames may be dropped by the recording throttle.
 const MAX_JITTER_DROP_DIVISOR: usize = 10;
 
-#[test]
-fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
-    let Some(backend) = browser() else {
-        return;
-    };
+fn records_compositor_frames_at_the_requested_interval_during_actions(
+    backend: &dyn CaptureBackend,
+) {
     if !require_tool("ffprobe") {
         return;
     }
 
     let (url, _srv) = serve_page(ANIMATED_HTML);
-    let out = std::env::temp_dir().join("jacana-cdp-screencast-interval-test");
+    let out = support::out_dir(&format!("{}-screencast-interval-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -565,7 +581,7 @@ fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let clip = &bundle.clips[0];
     let probe = Command::new("ffprobe")
         .args([
@@ -595,7 +611,7 @@ fn cdp_records_compositor_frames_at_the_requested_interval_during_actions() {
     let telemetry = clip
         .telemetry
         .as_ref()
-        .expect("CDP clip should include frame telemetry");
+        .expect("a clip should include frame telemetry");
     assert!(
         (telemetry.encoded_frames..=telemetry.encoded_frames + 1).contains(&frames),
         "expected ffprobe frame count ({frames}) to match encoded_frames ({})",
@@ -645,17 +661,13 @@ const ANIMATED_THEN_READY_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
-#[test]
-fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
-    let Some(backend) = browser() else {
-        return;
-    };
+fn keeps_recording_compositor_frames_while_waiting_for_text(backend: &dyn CaptureBackend) {
     if !require_tool("ffmpeg") {
         return;
     }
 
     let (url, _srv) = serve_page(ANIMATED_THEN_READY_HTML);
-    let out = std::env::temp_dir().join("jacana-cdp-wait-for-frames-test");
+    let out = support::out_dir(&format!("{}-wait-for-frames-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -681,21 +693,29 @@ fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let telemetry = bundle.clips[0]
         .telemetry
         .as_ref()
-        .expect("CDP clip should include frame telemetry");
+        .expect("a clip should include frame telemetry");
     // Polling for the text takes about a second. Frames must keep being read and
     // acknowledged meanwhile, so the animation is sampled at its own rate, not at the
     // polling rate (about 10 per second).
+    // Firefox has no stream of frames, and takes longer to make each.
+    let (least_frames, longest_gap) = if backend.id() == "web-firefox" {
+        (25, 150.0)
+    } else {
+        (40, 80.0)
+    };
     assert!(
-        telemetry.raw_frames >= 40,
-        "expected >= 40 compositor frames while waiting for text, got {telemetry:?}"
+        telemetry.raw_frames >= least_frames,
+        "expected >= {least_frames} frames while waiting for text, got {telemetry:?}"
     );
     assert!(
-        telemetry.max_raw_gap_ms.is_some_and(|gap| gap <= 80.0),
-        "expected no stall while waiting for text (max_raw_gap_ms <= 80.0), got {telemetry:?}"
+        telemetry
+            .max_raw_gap_ms
+            .is_some_and(|gap| gap <= longest_gap),
+        "expected no stall over {longest_gap} ms while waiting for text, got {telemetry:?}"
     );
     let _ = std::fs::remove_dir_all(&out);
 }
@@ -703,7 +723,7 @@ fn cdp_keeps_recording_compositor_frames_while_waiting_for_text() {
 /// A form that reports what the keyboard did to it in `#status`.
 const KEYBOARD_HTML: &str = r#"<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>CDP keyboard</title></head>
+<head><meta charset="utf-8"><title>keyboard</title></head>
 <body>
   <form id="form">
     <input id="first" onfocus="say('focus:first')" oninput="say('typed:' + this.value)">
@@ -738,14 +758,9 @@ fn expect_text(text: &str) -> Step {
     }
 }
 
-#[test]
-fn cdp_key_presses_type_move_focus_and_submit() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn key_presses_type_move_focus_and_submit(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_page(KEYBOARD_HTML);
-    let out = std::env::temp_dir().join("jacana-cdp-keyboard-test");
+    let out = support::out_dir(&format!("{}-keyboard-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -776,21 +791,17 @@ fn cdp_key_presses_type_move_focus_and_submit() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).expect("typing, Tab and Enter should each have their effect");
+    run_plan(backend, &plan, &out).expect("typing, Tab and Enter should each have their effect");
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_warns_when_idle_page_falls_below_requested_fps() {
-    let Some(backend) = browser() else {
-        return;
-    };
+fn warns_when_idle_page_falls_below_requested_fps(backend: &dyn CaptureBackend) {
     if !require_tool("ffprobe") {
         return;
     }
 
     let (url, _srv) = serve_html();
-    let out = std::env::temp_dir().join("jacana-cdp-low-fps-warning-test");
+    let out = support::out_dir(&format!("{}-low-fps-warning-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -819,12 +830,12 @@ fn cdp_warns_when_idle_page_falls_below_requested_fps() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let clip = &bundle.clips[0];
     let telemetry = clip
         .telemetry
         .as_ref()
-        .expect("CDP clip should include frame telemetry");
+        .expect("a clip should include frame telemetry");
     assert!(
         telemetry.effective_fps < 30.0,
         "expected idle page effective_fps < 30.0, got {telemetry:?}"
@@ -840,17 +851,13 @@ fn cdp_warns_when_idle_page_falls_below_requested_fps() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
-    let Some(backend) = browser() else {
-        return;
-    };
+fn clip_keeps_the_static_tail_until_the_recording_stops(backend: &dyn CaptureBackend) {
     if !require_tool("ffprobe") {
         return;
     }
 
     let (url, _srv) = serve_html();
-    let out = std::env::temp_dir().join("jacana-cdp-static-tail-test");
+    let out = support::out_dir(&format!("{}-static-tail-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -878,7 +885,7 @@ fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let probe = Command::new("ffprobe")
         .args([
             "-v",
@@ -912,14 +919,9 @@ fn cdp_clip_keeps_the_static_tail_until_the_recording_stops() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_records_video_clip_without_playwright() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn records_video_clip(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_html();
-    let out = std::env::temp_dir().join("jacana-cdp-video-test");
+    let out = support::out_dir(&format!("{}-video-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -952,7 +954,7 @@ fn cdp_records_video_clip_without_playwright() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     assert_eq!(bundle.clips.len(), 1);
     let clip = &bundle.clips[0];
     assert_eq!(clip.id, "toggle-transition");
@@ -964,14 +966,9 @@ fn cdp_records_video_clip_without_playwright() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn reports_effective_environment_and_hidpi_snapshot_scale(backend: &dyn CaptureBackend) {
     let (url, _srv) = serve_html();
-    let out = std::env::temp_dir().join("jacana-cdp-effective-env-test");
+    let out = support::out_dir(&format!("{}-effective-env-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -998,12 +995,12 @@ fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
         allow_degraded: false,
     };
 
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let effective = bundle
         .effective_environment
         .as_ref()
-        .expect("CDP backend must report EffectiveEnvironment");
-    assert_eq!(effective.backend, "web-chromium-cdp");
+        .expect("a web backend must report EffectiveEnvironment");
+    assert_eq!(effective.backend, backend.id());
     assert!(effective.renderer.is_some());
     assert!(effective.renderer_version.is_some());
     assert!((effective.scale - 2.0).abs() < f64::EPSILON);
@@ -1020,12 +1017,9 @@ fn cdp_reports_effective_environment_and_hidpi_snapshot_scale() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn text_selector_skips_hidden_and_script_elements_and_matches_case_insensitively(
+    backend: &dyn CaptureBackend,
+) {
     let html = r#"<!doctype html>
 <html>
 <body>
@@ -1038,7 +1032,7 @@ fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensiti
 </html>"#;
 
     let (url, _srv) = serve_page(html);
-    let out = std::env::temp_dir().join("jacana-cdp-text-visibility-test");
+    let out = support::out_dir(&format!("{}-text-visibility-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -1069,28 +1063,24 @@ fn cdp_text_selector_skips_hidden_and_script_elements_and_matches_case_insensiti
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).unwrap();
+    run_plan(backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
 }
 
-#[test]
-fn cdp_applies_environment_zoom_and_timezone_overrides() {
-    let Some(backend) = browser() else {
-        return;
-    };
-
+fn applies_environment_zoom_timezone_and_locale(backend: &dyn CaptureBackend) {
     let html = r#"<!doctype html>
 <html>
 <body>
   <div id="tz"></div>
   <script>
-    document.getElementById('tz').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const shown = Intl.DateTimeFormat().resolvedOptions();
+    document.getElementById('tz').textContent = `${shown.timeZone} ${shown.locale}`;
   </script>
 </body>
 </html>"#;
 
     let (url, _srv) = serve_page(html);
-    let out = std::env::temp_dir().join("jacana-cdp-zoom-timezone-test");
+    let out = support::out_dir(&format!("{}-zoom-timezone-test", backend.id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 
@@ -1098,6 +1088,7 @@ fn cdp_applies_environment_zoom_and_timezone_overrides() {
     env.warmup_ms = 0;
     env.zoom = Some(1.25);
     env.timezone = Some("UTC".to_owned());
+    env.locale = Some("pt-BR".to_owned());
     env.network_policy = NetworkPolicy::Unrestricted;
 
     let plan = Plan {
@@ -1106,7 +1097,7 @@ fn cdp_applies_environment_zoom_and_timezone_overrides() {
         steps: vec![
             Step::Wait {
                 condition: WaitCondition::Text {
-                    text: "UTC".to_owned(),
+                    text: "UTC pt-BR".to_owned(),
                 },
             },
             Step::Checkpoint {
@@ -1117,6 +1108,108 @@ fn cdp_applies_environment_zoom_and_timezone_overrides() {
         allow_degraded: false,
     };
 
-    run_plan(&backend, &plan, &out).unwrap();
+    run_plan(backend, &plan, &out).unwrap();
     let _ = std::fs::remove_dir_all(&out);
+}
+
+/// Tells what the pointer and the fingers did, in `#log`.
+const GESTURES_HTML: &str = r#"<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Gestures</title></head>
+<body style="margin:0">
+  <div id="pad" style="width:400px;height:300px;touch-action:none"></div>
+  <p id="log"></p>
+  <script>
+    const pad = document.getElementById('pad');
+    const log = (text) => { document.getElementById('log').textContent = text; };
+    // Letting go of a drag is a click too.
+    pad.addEventListener('click', (event) => moves || log(`click ${event.detail} at ${event.clientX},${event.clientY}`));
+    let from, moves = 0;
+    pad.addEventListener('mousedown', (event) => { from = event.clientX; moves = 0; });
+    pad.addEventListener('mousemove', (event) => { if (event.buttons === 1) moves += 1; });
+    pad.addEventListener('mouseup', (event) => { if (moves) log(`dragged ${event.clientX - from}`); });
+    const fingers = new Map();
+    let most = 0;
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return b === undefined ? a : Math.abs(a - b);
+    };
+    pad.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'touch') return;
+      fingers.set(event.pointerId, event.clientX);
+      most = Math.max(most, fingers.size);
+    });
+    pad.addEventListener('pointermove', (event) => {
+      if (fingers.has(event.pointerId)) fingers.set(event.pointerId, event.clientX);
+    });
+    pad.addEventListener('pointerup', (event) => {
+      if (!fingers.has(event.pointerId)) return;
+      if (fingers.size === most) log(`${most} finger, ${Math.round(spread())}`);
+      fingers.delete(event.pointerId);
+      if (!fingers.size) most = 0;
+    });
+  </script>
+</body>
+</html>"#;
+
+fn gestures_reach_the_page_as_a_person_makes_them(backend: &dyn CaptureBackend) {
+    let (url, _srv) = serve_page(GESTURES_HTML);
+    let out = support::out_dir(&format!("{}-gestures", backend.id()));
+    let mut environment = Environment::new([800, VIEWPORT_HEIGHT]);
+    environment.warmup_ms = 0;
+    environment.timeout_ms = Some(5000);
+    let act = |action| Step::Action { action };
+    let click = || act(UiAction::ClickAt { x: 20.0, y: 30.0 });
+    let steps = vec![
+        // Two actions are two clicks, however soon one follows the other.
+        click(),
+        expect_text("click 1 at 20,30"),
+        click(),
+        expect_text("click 1 at 20,30"),
+        act(UiAction::DoubleClick {
+            target_id: "pad".to_owned(),
+        }),
+        expect_text("click 2 at 200,150"),
+        act(UiAction::Drag {
+            from: [50.0, 50.0],
+            to: [150.0, 60.0],
+            steps: Some(5),
+        }),
+        expect_text("dragged 100"),
+        act(UiAction::Swipe {
+            from: [50.0, 50.0],
+            to: [250.0, 50.0],
+            duration_ms: Some(100),
+        }),
+        expect_text("1 finger, 250"),
+        act(UiAction::Pinch {
+            center: [200.0, 100.0],
+            scale: 2.0,
+            duration_ms: Some(100),
+        }),
+        expect_text("2 finger, 200"),
+    ];
+    let plan = Plan {
+        target: Target::url(url),
+        environment,
+        steps,
+        allow_degraded: false,
+    };
+    run_plan(backend, &plan, &out).unwrap();
+    support::finish(&out);
+}
+
+fn a_dropped_session_leaves_nothing_behind(backend: &dyn CaptureBackend) {
+    let (url, _srv) = serve_html();
+    let out = support::out_dir(&format!("{}-dropped", backend.id()));
+    let mut environment = Environment::new([800, VIEWPORT_HEIGHT]);
+    environment.warmup_ms = 0;
+    let session = backend
+        .start(&Target::url(url), &environment, &out)
+        .unwrap();
+    assert!(std::fs::read_dir(&out).unwrap().count() > 0);
+    drop(session);
+    let left: Vec<_> = std::fs::read_dir(&out).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    support::finish(&out);
 }

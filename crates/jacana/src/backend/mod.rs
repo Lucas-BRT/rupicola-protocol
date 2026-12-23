@@ -13,6 +13,7 @@ pub(crate) mod artifacts;
 pub(crate) mod base64;
 pub(crate) mod cdp;
 pub(crate) mod dom_tree;
+pub(crate) mod firefox;
 #[cfg(unix)]
 pub(crate) mod gtk_broadway;
 #[cfg(all(unix, feature = "ffmpeg"))]
@@ -34,6 +35,7 @@ pub(crate) mod xvfb;
 
 pub use android_adb::AndroidAdbBackend;
 pub use cdp::CdpBackend;
+pub use firefox::FirefoxBackend;
 #[cfg(unix)]
 pub use gtk_broadway::GtkBroadwayBackend;
 #[cfg(all(unix, feature = "ffmpeg"))]

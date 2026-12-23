@@ -5,8 +5,6 @@ use std::process::{Command, Stdio};
 /// Opens the URL the plan names. Chrome (seen in 159) otherwise asks for a public `http://` page
 /// over HTTPS, and refuses it when the site has none.
 const KEEP_HTTP: &str = "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable";
-/// What the live session evaluates in the page to find elements and ask about them.
-pub(crate) const PAGE_HELPERS_JS: &str = include_str!("../cdp_page.js");
 /// The shell that gives the browser its pipes.
 #[cfg(unix)]
 const SHELL: &str = "sh";

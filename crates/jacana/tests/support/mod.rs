@@ -143,3 +143,45 @@ pub fn has_desktop(backend: &str, tools: &[&str]) -> bool {
     }
     ready
 }
+
+/// The Chromium-family browser to test with, unless none is installed.
+pub fn chromium() -> Option<jacana::CdpBackend> {
+    let found = jacana::CdpBackend::discover();
+    if found.is_none() {
+        skip("cdp", "no Chromium-family browser");
+    }
+    found
+}
+
+/// The Firefox to test with, unless none is installed.
+pub fn firefox() -> Option<jacana::FirefoxBackend> {
+    let found = jacana::FirefoxBackend::discover();
+    if found.is_none() {
+        skip("firefox", "no Firefox");
+    }
+    found
+}
+
+/// Makes a test per browser of each function that takes a backend.
+#[macro_export]
+macro_rules! in_every_browser {
+    ($($scenario:ident),+ $(,)?) => {
+        mod chromium {
+            $(#[test]
+            fn $scenario() {
+                if let Some(backend) = $crate::support::chromium() {
+                    super::$scenario(&backend);
+                }
+            })+
+        }
+
+        mod firefox {
+            $(#[test]
+            fn $scenario() {
+                if let Some(backend) = $crate::support::firefox() {
+                    super::$scenario(&backend);
+                }
+            })+
+        }
+    };
+}

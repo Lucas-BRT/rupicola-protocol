@@ -311,6 +311,15 @@ fn chromium_over_cdp() {
     Fixture::page().check(&backend, "page");
 }
 
+#[test]
+fn firefox_over_bidi() {
+    let Some(backend) = jacana::FirefoxBackend::discover() else {
+        support::skip("firefox", "no Firefox");
+        return;
+    };
+    Fixture::page().check(&backend, "page");
+}
+
 /// Checks `engine` through Playwright, which has to be installed together with that browser.
 fn over_playwright(engine: &str, requirement: &str) {
     let Some(backend) = jacana::WebBackend::discover(engine) else {

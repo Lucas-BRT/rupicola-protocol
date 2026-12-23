@@ -1,15 +1,28 @@
-//! The web backend as a session.
+//! Plans on web pages, in every browser.
 
+#[macro_use]
 mod support;
 
 use jacana::{
     session::{
         ColorScheme, Environment, ErrorClass, Plan, Step, Target, UiTreeMode, WaitCondition,
     },
-    {WebBackend, run_plan},
+    {CaptureBackend, run_plan},
 };
 use jacana_protocol::{SnapshotSource, UiAction, WidgetKind};
 use std::{fs, sync::atomic::Ordering};
+
+in_every_browser!(
+    one_page_serves_actions_two_checkpoints_and_a_clip,
+    the_page_gives_a_tree_only_as_much_as_the_plan_asks,
+    a_missing_element_is_a_target_error,
+    an_unreachable_url_is_a_target_error,
+    a_target_that_names_a_selector_engine_is_used_as_given,
+    a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page,
+    a_full_page_checkpoint_is_as_tall_as_the_page,
+    scrolling_an_element_does_not_hover_it,
+    scroll_actions_reach_an_element_a_position_and_the_end,
+);
 
 const VIEWPORT: [u32; 2] = [1280, 720];
 /// Length of the recorded walkthrough.
@@ -48,15 +61,9 @@ fn plan(url: &str, steps: Vec<Step>) -> Plan {
     }
 }
 
-#[test]
-fn one_page_serves_actions_two_checkpoints_and_a_clip() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let (url, stop) = crate::support::serve_example();
-    let out = crate::support::out_dir("web-session");
+fn one_page_serves_actions_two_checkpoints_and_a_clip(backend: &dyn CaptureBackend) {
+    let (url, stop) = support::serve_example();
+    let out = support::out_dir(&format!("{}-session", backend.id()));
     let steps = vec![
         Step::Checkpoint {
             id: "before".to_owned(),
@@ -90,7 +97,7 @@ fn one_page_serves_actions_two_checkpoints_and_a_clip() {
             id: "walk".to_owned(),
         },
     ];
-    let bundle = run_plan(&backend, &plan(&url, steps), &out).unwrap();
+    let bundle = run_plan(backend, &plan(&url, steps), &out).unwrap();
     stop.store(true, Ordering::Relaxed);
 
     assert_eq!(bundle.checkpoints.len(), 2);
@@ -114,24 +121,20 @@ fn one_page_serves_actions_two_checkpoints_and_a_clip() {
         WidgetKind::TextBox
     );
     assert!(bundle.clips[0].mp4.is_file());
+    let seconds = clip_seconds(&bundle.clips[0].mp4);
     assert!(
-        clip_seconds(&bundle.clips[0].mp4).is_none_or(|seconds| seconds >= MIN_CLIP_SECONDS),
-        "the clip is shorter than the walkthrough"
+        seconds.is_none_or(|seconds| seconds >= MIN_CLIP_SECONDS),
+        "the clip of {seconds:?} s is shorter than the walkthrough: {:?}",
+        bundle.clips[0].telemetry
     );
     assert!(!out.join(".recording-frames").exists());
-    crate::support::keep_json(&out, "tree-after.json", &bundle.checkpoints[1].snapshot);
-    crate::support::finish(&out);
+    support::keep_json(&out, "tree-after.json", &bundle.checkpoints[1].snapshot);
+    support::finish(&out);
 }
 
-#[test]
-fn the_page_gives_a_tree_only_as_much_as_the_plan_asks() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let (url, stop) = crate::support::serve_example();
-    let out = crate::support::out_dir("web-ui-tree-modes");
+fn the_page_gives_a_tree_only_as_much_as_the_plan_asks(backend: &dyn CaptureBackend) {
+    let (url, stop) = support::serve_example();
+    let out = support::out_dir(&format!("{}-ui-tree-modes", backend.id()));
     let checkpoint = || {
         vec![Step::Checkpoint {
             id: "home".to_owned(),
@@ -144,14 +147,13 @@ fn the_page_gives_a_tree_only_as_much_as_the_plan_asks() {
         // One folder per mode, so keeping the captures keeps all three.
         let dir = out.join(format!("{mode:?}").to_lowercase());
         let _ = fs::remove_dir_all(&dir);
-        let backend = &backend;
         {
             let snapshot = run_plan(backend, &plan, &dir)
                 .unwrap()
                 .checkpoints
                 .remove(0)
                 .snapshot;
-            crate::support::keep_json(&dir, "tree.json", &snapshot);
+            support::keep_json(&dir, "tree.json", &snapshot);
             snapshot
         }
     };
@@ -168,51 +170,33 @@ fn the_page_gives_a_tree_only_as_much_as_the_plan_asks() {
         (structure.scale_factor - 1.0).abs() < f64::EPSILON,
         "a default scale is one pixel per logical unit"
     );
-    crate::support::finish(&out);
+    support::finish(&out);
 }
 
-#[test]
-fn a_missing_element_is_a_target_error() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let (url, stop) = crate::support::serve_example();
-    let out = std::env::temp_dir().join("jacana-session-web-missing");
+fn a_missing_element_is_a_target_error(backend: &dyn CaptureBackend) {
+    let (url, stop) = support::serve_example();
+    let out = support::out_dir(&format!("{}-missing", backend.id()));
     let steps = vec![Step::Wait {
         condition: WaitCondition::Visible {
             target_id: "no-such-element".to_owned(),
         },
     }];
-    let error = run_plan(&backend, &plan(&url, steps), &out).unwrap_err();
+    let error = run_plan(backend, &plan(&url, steps), &out).unwrap_err();
     stop.store(true, Ordering::Relaxed);
     assert_eq!(error.class, ErrorClass::Target);
     let _ = fs::remove_dir_all(&out);
 }
 
-#[test]
-fn an_unreachable_url_is_a_target_error() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let out = std::env::temp_dir().join("jacana-session-web-closed");
-    let error = run_plan(&backend, &plan(CLOSED_PORT_URL, Vec::new()), &out).unwrap_err();
+fn an_unreachable_url_is_a_target_error(backend: &dyn CaptureBackend) {
+    let out = support::out_dir(&format!("{}-closed", backend.id()));
+    let error = run_plan(backend, &plan(CLOSED_PORT_URL, Vec::new()), &out).unwrap_err();
     assert_eq!(error.class, ErrorClass::Target);
     let _ = fs::remove_dir_all(&out);
 }
 
-#[test]
-fn a_target_that_names_a_selector_engine_is_used_as_given() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let (url, stop) = crate::support::serve_example();
-    let out = std::env::temp_dir().join("jacana-session-web-css");
+fn a_target_that_names_a_selector_engine_is_used_as_given(backend: &dyn CaptureBackend) {
+    let (url, stop) = support::serve_example();
+    let out = support::out_dir(&format!("{}-css", backend.id()));
     let _ = fs::remove_dir_all(&out);
     let mut environment = Environment::new(VIEWPORT);
     environment.warmup_ms = 0;
@@ -232,7 +216,7 @@ fn a_target_that_names_a_selector_engine_is_used_as_given() {
     ];
     let mut plan = plan(&url, steps);
     plan.environment = environment;
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     stop.store(true, Ordering::Relaxed);
     assert!(bundle.checkpoints[0].png.is_file());
     let _ = fs::remove_dir_all(&out);
@@ -276,11 +260,11 @@ fn png_height(path: &std::path::Path) -> u32 {
 
 /// The bytes of each checkpoint a plan on the tall page takes, in order.
 fn shoot_tall_page(
-    backend: &WebBackend,
+    backend: &dyn CaptureBackend,
     name: &str,
     steps: Vec<Step>,
 ) -> Vec<(std::path::PathBuf, Vec<u8>)> {
-    let out = crate::support::out_dir(&format!("web-{name}"));
+    let out = support::out_dir(&format!("{}-{name}", backend.id()));
     let mut plan = plan(TALL_PAGE, steps);
     plan.environment.reduced_motion = true;
     let bundle = run_plan(backend, &plan, &out).unwrap();
@@ -294,15 +278,9 @@ fn shoot_tall_page(
         .collect()
 }
 
-#[test]
-fn a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
+fn a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page(backend: &dyn CaptureBackend) {
     let shots = shoot_tall_page(
-        &backend,
+        backend,
         "settle",
         vec![
             checkpoint("top", false),
@@ -319,15 +297,9 @@ fn a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page() {
     assert_eq!(shots[1].1, shots[2].1, "the page was still moving");
 }
 
-#[test]
-fn a_full_page_checkpoint_is_as_tall_as_the_page() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
+fn a_full_page_checkpoint_is_as_tall_as_the_page(backend: &dyn CaptureBackend) {
     let shots = shoot_tall_page(
-        &backend,
+        backend,
         "full-page",
         vec![checkpoint("view", false), checkpoint("page", true)],
     );
@@ -340,14 +312,8 @@ const HOVER_PAGE: &str = "data:text/html,<style>%23box{height:100px;background:b
         %23box:hover{background:red}%23list{height:100px;overflow:auto}</style>\
         <div id='box'></div><div id='list'><div style='height:900px;background:linear-gradient(green,yellow)'></div></div>";
 
-#[test]
-fn scrolling_an_element_does_not_hover_it() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
-    let out = crate::support::out_dir("web-scroll-no-hover");
+fn scrolling_an_element_does_not_hover_it(backend: &dyn CaptureBackend) {
+    let out = support::out_dir(&format!("{}-scroll-no-hover", backend.id()));
     let mut plan = plan(
         HOVER_PAGE,
         vec![
@@ -377,9 +343,9 @@ fn scrolling_an_element_does_not_hover_it() {
         ],
     );
     plan.environment.reduced_motion = true;
-    let bundle = run_plan(&backend, &plan, &out).unwrap();
+    let bundle = run_plan(backend, &plan, &out).unwrap();
     let bytes = |index: usize| fs::read(&bundle.checkpoints[index].png).unwrap();
-    assert_eq!(bytes(0), bytes(1), "scrolling the box hovered it");
+    assert!(bytes(0) == bytes(1), "scrolling the box hovered it");
     assert_ne!(bytes(0), bytes(2), "the list did not scroll");
     assert_ne!(bytes(2), bytes(3), "scroll-to-end did not move the list");
     assert_eq!(
@@ -389,15 +355,9 @@ fn scrolling_an_element_does_not_hover_it() {
     );
 }
 
-#[test]
-fn scroll_actions_reach_an_element_a_position_and_the_end() {
-    let found = WebBackend::discover("chromium");
-    let Some(backend) = found else {
-        support::skip("playwright", "no Node.js or Playwright");
-        return;
-    };
+fn scroll_actions_reach_an_element_a_position_and_the_end(backend: &dyn CaptureBackend) {
     let shots = shoot_tall_page(
-        &backend,
+        backend,
         "scroll-actions",
         vec![
             checkpoint("top", false),

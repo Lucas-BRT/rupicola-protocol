@@ -189,6 +189,55 @@ pub(crate) fn x11_symbol(key: &str) -> Result<u32, CaptureError> {
         .ok_or_else(|| not_a_key(key))
 }
 
+/// The character `WebDriver` knows a key by, for the ones that print nothing: `(key, character)`.
+const WEBDRIVER: &[(&str, char)] = &[
+    ("Backspace", '\u{e003}'),
+    ("Tab", '\u{e004}'),
+    ("Enter", '\u{e006}'),
+    ("Shift", '\u{e008}'),
+    ("Control", '\u{e009}'),
+    ("Alt", '\u{e00a}'),
+    ("Escape", '\u{e00c}'),
+    ("PageUp", '\u{e00e}'),
+    ("PageDown", '\u{e00f}'),
+    ("End", '\u{e010}'),
+    ("Home", '\u{e011}'),
+    ("ArrowLeft", '\u{e012}'),
+    ("ArrowUp", '\u{e013}'),
+    ("ArrowRight", '\u{e014}'),
+    ("ArrowDown", '\u{e015}'),
+    ("Insert", '\u{e016}'),
+    ("Delete", '\u{e017}'),
+    ("F1", '\u{e031}'),
+    ("F2", '\u{e032}'),
+    ("F3", '\u{e033}'),
+    ("F4", '\u{e034}'),
+    ("F5", '\u{e035}'),
+    ("F6", '\u{e036}'),
+    ("F7", '\u{e037}'),
+    ("F8", '\u{e038}'),
+    ("F9", '\u{e039}'),
+    ("F10", '\u{e03a}'),
+    ("F11", '\u{e03b}'),
+    ("F12", '\u{e03c}'),
+    ("Meta", '\u{e03d}'),
+];
+
+/// The character that stands for `key` in `WebDriver`, with `shift` held.
+///
+/// # Errors
+///
+/// A target error for a name that is not a key.
+pub(crate) fn webdriver(key: &str, shift: bool) -> Result<char, CaptureError> {
+    let press = KeyPress::parse(key, shift).ok_or_else(|| not_a_key(key))?;
+    WEBDRIVER
+        .iter()
+        .find(|(known, _)| *known == press.key)
+        .map(|(_, character)| *character)
+        .or_else(|| press.key.chars().next())
+        .ok_or_else(|| not_a_key(key))
+}
+
 /// The Android key code of `key`: a name, a letter or a digit.
 ///
 /// # Errors
@@ -459,6 +508,19 @@ mod tests {
             assert_eq!(x11_symbol(key).unwrap(), symbol, "{key}");
         }
         assert!(x11_symbol("NoSuchKey").is_err());
+    }
+
+    #[test]
+    fn webdriver_has_a_character_for_every_key() {
+        assert_eq!(webdriver("return", false).unwrap(), '\u{e006}');
+        assert_eq!(webdriver("Space", false).unwrap(), ' ');
+        assert_eq!(webdriver("a", true).unwrap(), 'A');
+        let named = NAMED.iter().map(|(key, ..)| *key);
+        for key in named.chain(MODIFIER_KEYS.iter().map(|(key, ..)| *key)) {
+            let character = webdriver(key, false).unwrap();
+            assert!(character == ' ' || character > '\u{e000}', "{key}");
+        }
+        assert!(webdriver("F13", false).is_err());
     }
 
     #[test]

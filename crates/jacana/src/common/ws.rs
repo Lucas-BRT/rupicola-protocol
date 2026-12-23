@@ -1,16 +1,13 @@
-//! Minimal RFC 6455 `WebSocket` client over loopback TCP for the Chromium `DevTools` Protocol
-//! on platforms without `--remote-debugging-pipe`.
+//! Minimal RFC 6455 `WebSocket` client over loopback TCP, for the protocols of browsers.
 
-/// File Chromium writes in its profile with the port and path of its `DevTools` endpoint.
-#[cfg_attr(not(test), allow(dead_code))]
-const DEVTOOLS_ACTIVE_PORT: &str = "DevToolsActivePort";
-/// Milliseconds between two looks for that file.
-#[cfg_attr(not(test), allow(dead_code))]
-const ACTIVE_PORT_POLL_MS: u64 = 50;
+/// Milliseconds between two looks for the file that names a browser's port.
+const PORT_POLL_MS: u64 = 50;
 
 const WS_SCHEME: &str = "ws://";
 const WS_DEFAULT_PORT: u16 = 80;
 const HANDSHAKE_KEY: &str = "cnVwaWNvbGEtY2RwLXdzMQ==";
+/// Longest a browser that already listens may take to accept the connection.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 const HEADER_END: &[u8] = b"\r\n\r\n";
 const MAX_HANDSHAKE_BYTES: usize = 16 * 1024;
 const READ_CHUNK_BYTES: usize = 8192;
@@ -30,21 +27,81 @@ const OP_CLOSE: u8 = 0x8;
 const OP_PING: u8 = 0x9;
 const OP_PONG: u8 = 0xA;
 
-/// Builds a `ws://127.0.0.1:<port><path>` URL from the contents of `DevToolsActivePort`.
-#[cfg_attr(not(test), allow(dead_code))]
-#[must_use]
-pub(crate) fn parse_devtools_active_port(contents: &str) -> Option<String> {
-    let mut lines = contents.lines().map(str::trim).filter(|l| !l.is_empty());
-    let port: u16 = lines.next()?.parse().ok()?;
-    let path = lines.next()?;
-    if !path.starts_with('/') {
-        return None;
+/// How a browser tells, in a file of its profile, where it listens.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Endpoint {
+    /// Chromium's `DevTools` protocol: the port on one line and the path on the next.
+    #[cfg(any(test, not(unix)))]
+    DevTools,
+    /// Firefox's `WebDriver` `BiDi`: a JSON object.
+    Bidi,
+}
+
+impl Endpoint {
+    const fn file(self) -> &'static str {
+        match self {
+            #[cfg(any(test, not(unix)))]
+            Self::DevTools => "DevToolsActivePort",
+            Self::Bidi => "WebDriverBiDiServer.json",
+        }
     }
-    Some(format!("ws://127.0.0.1:{port}{path}"))
+
+    /// The `ws://` URL that the contents of the file give, once it is written.
+    fn parse(self, contents: &str) -> Option<String> {
+        let (port, path) = match self {
+            #[cfg(any(test, not(unix)))]
+            Self::DevTools => {
+                let mut lines = contents.lines().map(str::trim).filter(|l| !l.is_empty());
+                let port: u16 = lines.next()?.parse().ok()?;
+                (port, lines.next()?.to_owned())
+            }
+            Self::Bidi => {
+                let server: serde_json::Value = serde_json::from_str(contents).ok()?;
+                let port = server.get("ws_port")?.as_u64()?;
+                (u16::try_from(port).ok()?, "/session".to_owned())
+            }
+        };
+        path.starts_with('/')
+            .then(|| format!("ws://127.0.0.1:{port}{path}"))
+    }
+
+    /// Waits for the browser to write the file into `profile` and returns the URL. This needs
+    /// neither its stderr nor its stdout.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when the browser exits first or `timeout_ms` passes without it
+    /// reporting a port.
+    fn wait(
+        self,
+        child: &mut Child,
+        profile: &Path,
+        timeout_ms: u64,
+    ) -> Result<String, CaptureError> {
+        let file = profile.join(self.file());
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if let Ok(contents) = Runtime::read_to_string(&file)
+                && let Some(url) = self.parse(&contents)
+            {
+                return Ok(url);
+            }
+            if child.has_exited() {
+                return Err(CaptureError::environment(
+                    "the browser exited before it reported its port",
+                ));
+            }
+            if Instant::now() >= deadline {
+                return Err(CaptureError::environment(format!(
+                    "the browser did not report its port within {timeout_ms} ms"
+                )));
+            }
+            Runtime::sleep(PORT_POLL_MS);
+        }
+    }
 }
 
 /// Parses `ws://host[:port][/path]` into `(host, port, path)`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse_ws_url(url: &str) -> std::io::Result<(&str, u16, &str)> {
     let rest = url.strip_prefix(WS_SCHEME).ok_or_else(|| {
         std::io::Error::new(
@@ -99,7 +156,6 @@ pub(crate) fn parse_ws_url(url: &str) -> std::io::Result<(&str, u16, &str)> {
 }
 
 /// Encodes a masked client-to-server `WebSocket` frame.
-#[cfg_attr(not(test), allow(dead_code))]
 fn encode_client_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
     let len = payload.len();
     let header_extra = if len > EXTENDED_LEN_16_MAX {
@@ -130,7 +186,6 @@ fn encode_client_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
 }
 
 /// Generates a 4-byte masking key for outbound client frames.
-#[cfg_attr(not(test), allow(dead_code))]
 fn next_mask(counter: &mut u32) -> [u8; 4] {
     *counter = counter.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
     counter.to_be_bytes()
@@ -221,53 +276,26 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Waits for the browser to write its `DevTools` endpoint into `profile` and returns the
-/// `ws://` URL. Chromium writes the file once it listens, so this needs neither its stderr
-/// nor its stdout.
-///
-/// # Errors
-///
-/// An environment error when the browser exits first or `timeout_ms` passes without it
-/// reporting a port.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn wait_for_devtools_url(
-    child: &mut Child,
-    profile: &Path,
-    timeout_ms: u64,
-) -> Result<String, CaptureError> {
-    let file = profile.join(DEVTOOLS_ACTIVE_PORT);
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        if let Ok(contents) = Runtime::read_to_string(&file)
-            && let Some(url) = parse_devtools_active_port(&contents)
-        {
-            return Ok(url);
-        }
-        if child.has_exited() {
-            return Err(CaptureError::environment(
-                "the browser exited before it reported a DevTools port",
-            ));
-        }
-        if Instant::now() >= deadline {
-            return Err(CaptureError::environment(format!(
-                "the browser did not report a DevTools port within {timeout_ms} ms"
-            )));
-        }
-        Runtime::sleep(ACTIVE_PORT_POLL_MS);
-    }
-}
-
-/// One `WebSocket` connection to a Chromium `DevTools` endpoint.
-#[cfg_attr(not(test), allow(dead_code))]
+/// One `WebSocket` connection to a browser.
 pub(crate) struct WsClient {
     conn: TcpConnection,
     buf: Vec<u8>,
     assembled: Option<Vec<u8>>,
     mask_state: u32,
 }
-
-#[cfg_attr(not(test), allow(dead_code))]
 impl WsClient {
+    /// Connects to the browser that `child` runs with `profile`, once it says where.
+    pub(crate) fn reach(
+        endpoint: Endpoint,
+        child: &mut Child,
+        profile: &Path,
+        timeout_ms: u64,
+    ) -> Result<Self, CaptureError> {
+        let url = endpoint.wait(child, profile, timeout_ms)?;
+        Self::connect(&url)
+            .map_err(|e| CaptureError::environment(format!("connect to the browser at {url}: {e}")))
+    }
+
     /// Connects to `ws://host:port/path` and completes the HTTP/1.1 `WebSocket` upgrade.
     pub(crate) fn connect(url: &str) -> io::Result<Self> {
         let (host, port, path) = parse_ws_url(url)?;
@@ -298,7 +326,9 @@ impl WsClient {
                     "WebSocket handshake response too large",
                 ));
             }
-            let n = conn.read(&mut tmp)?;
+            let n = conn
+                .read_timeout(&mut tmp, HANDSHAKE_LIMIT)?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -333,25 +363,11 @@ impl WsClient {
         self.conn.write_all(&frame)
     }
 
-    /// Reads the next complete `WebSocket` text or binary message; `None` on close/EOF.
-    pub(crate) fn read_message(&mut self) -> io::Result<Option<Vec<u8>>> {
-        match self.read_message_until(None)? {
-            ReadMessage::Message(msg) => Ok(Some(msg)),
-            ReadMessage::Eof => Ok(None),
-            ReadMessage::Timeout => unreachable!("unbounded read cannot time out"),
-        }
-    }
-
     /// Reads the next `WebSocket` message, returning [`ReadMessage::Timeout`] if a complete
     /// message is not received within `timeout` while preserving partial frame and fragment
     /// state.
-    #[cfg_attr(unix, allow(dead_code))]
     pub(crate) fn read_message_timeout(&mut self, timeout: Duration) -> io::Result<ReadMessage> {
         let deadline = Instant::now() + timeout;
-        self.read_message_until(Some(deadline))
-    }
-
-    fn read_message_until(&mut self, deadline: Option<Instant>) -> io::Result<ReadMessage> {
         loop {
             match self.read_frame_until(deadline)? {
                 FrameRead::Timeout => return Ok(ReadMessage::Timeout),
@@ -400,24 +416,19 @@ impl WsClient {
         }
     }
 
-    fn read_frame_until(&mut self, deadline: Option<Instant>) -> io::Result<FrameRead> {
+    fn read_frame_until(&mut self, deadline: Instant) -> io::Result<FrameRead> {
         let mut tmp = [0u8; READ_CHUNK_BYTES];
         loop {
             if let Some(frame) = try_parse_frame(&self.buf)? {
                 self.buf.drain(..frame.consumed);
                 return Ok(FrameRead::Frame(frame.fin, frame.opcode, frame.payload));
             }
-            let n = if let Some(limit) = deadline {
-                let remaining = limit.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(FrameRead::Timeout);
-                }
-                match self.conn.read_timeout(&mut tmp, remaining)? {
-                    Some(n) => n,
-                    None => return Ok(FrameRead::Timeout),
-                }
-            } else {
-                self.conn.read(&mut tmp)?
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(FrameRead::Timeout);
+            }
+            let Some(n) = self.conn.read_timeout(&mut tmp, remaining)? else {
+                return Ok(FrameRead::Timeout);
             };
             if n == 0 {
                 if self.buf.is_empty() {
@@ -444,10 +455,10 @@ mod tests {
     fn parses_devtools_active_port_file() {
         let contents = "45678\n/devtools/browser/abc-123\n";
         assert_eq!(
-            parse_devtools_active_port(contents).as_deref(),
+            Endpoint::DevTools.parse(contents).as_deref(),
             Some("ws://127.0.0.1:45678/devtools/browser/abc-123")
         );
-        assert_eq!(parse_devtools_active_port("not-a-port\n/path\n"), None);
+        assert_eq!(Endpoint::DevTools.parse("not-a-port\n/path\n"), None);
     }
 
     #[test]
@@ -554,9 +565,11 @@ mod tests {
         client
             .send_text(br#"{"id":1,"method":"Browser.getVersion"}"#)
             .unwrap();
-        let reply = client.read_message().unwrap().unwrap();
-        assert_eq!(reply, br#"{"id":1,"result":{}}"#);
-        assert_eq!(client.read_message().unwrap(), None);
+        let limit = Duration::from_secs(5);
+        let reply = client.read_message_timeout(limit).unwrap();
+        assert!(matches!(reply, ReadMessage::Message(text) if text == br#"{"id":1,"result":{}}"#));
+        let end = client.read_message_timeout(limit).unwrap();
+        assert!(matches!(end, ReadMessage::Eof));
         server.join().unwrap();
     }
 
@@ -621,7 +634,9 @@ mod tests {
     #[test]
     fn discovery_reads_the_port_the_browser_writes() {
         use crate::common::runtime::Runtime;
-        let wait = wait_for_devtools_url;
+        let wait = |child: &mut Child, profile: &Path, limit| {
+            Endpoint::DevTools.wait(child, profile, limit)
+        };
 
         let (command, profile) = fake_browser("ok", WRITES_PORT);
         let mut child = Runtime::spawn(command).unwrap();

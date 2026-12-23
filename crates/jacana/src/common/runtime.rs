@@ -404,13 +404,6 @@ impl TcpConnection {
         self.stream.flush()
     }
 
-    pub(crate) fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        use std::io::Read as _;
-        self.stream.set_read_timeout(None)?;
-        self.stream.read(buf)
-    }
-
-    #[cfg_attr(unix, allow(dead_code))]
     pub(crate) fn read_timeout(
         &mut self,
         buf: &mut [u8],
@@ -419,7 +412,6 @@ impl TcpConnection {
         use std::io::Read as _;
         self.stream.set_read_timeout(Some(timeout))?;
         let res = self.stream.read(buf);
-        let _ = self.stream.set_read_timeout(None);
         match res {
             Ok(n) => Ok(Some(n)),
             Err(e)

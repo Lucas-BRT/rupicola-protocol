@@ -3,8 +3,8 @@
 pub(crate) mod android_adb;
 #[cfg(feature = "ffmpeg")]
 pub(crate) mod annotate;
+pub(crate) mod bidi;
 pub(crate) mod cdp;
-pub(crate) mod cdp_ws;
 #[cfg(unix)]
 pub(crate) mod gtk_broadway;
 pub(crate) mod keys;
@@ -25,6 +25,8 @@ pub(crate) mod tests;
 pub(crate) mod traits;
 pub(crate) mod vision;
 pub(crate) mod web;
+pub(crate) mod web_session;
+pub(crate) mod ws;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod x11;
 #[cfg(all(unix, feature = "ffmpeg"))]

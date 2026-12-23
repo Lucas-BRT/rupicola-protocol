@@ -22,7 +22,8 @@ pub mod session;
 #[cfg(unix)]
 pub use backend::GtkBroadwayBackend;
 pub use backend::{
-    AndroidAdbBackend, CdpBackend, CommandVisionDetector, VisionDetection, WebBackend,
+    AndroidAdbBackend, CdpBackend, CommandVisionDetector, FirefoxBackend, VisionDetection,
+    WebBackend,
 };
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub use backend::{LinuxWaylandBackend, LinuxX11Backend};
