@@ -58,7 +58,7 @@ fn probe_cdp() -> BackendReport {
     } else {
         vec![CHROMIUM_DEP.to_owned()]
     };
-    let (id, capabilities) = ("web-chromium-cdp", CdpBackend::CAPABILITIES);
+    let (id, capabilities) = ("web-chromium-cdp", CdpBackend::supported());
 
     BackendReport {
         id: id.to_owned(),
@@ -192,7 +192,7 @@ fn probe_firefox() -> BackendReport {
         label: "Firefox (Web)".to_owned(),
         kind: BackendKind::Web,
         available,
-        capabilities: FirefoxBackend::CAPABILITIES,
+        capabilities: FirefoxBackend::supported(),
         detected_binaries: detected,
         missing_dependencies: if available {
             Vec::new()

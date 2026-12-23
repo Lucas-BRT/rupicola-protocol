@@ -611,7 +611,7 @@ impl<B: Browser + 'static> CaptureSession for WebSession<B> {
     }
 
     fn start_recording(&mut self) -> Result<(), CaptureError> {
-        crate::ffmpeg::require()?;
+        crate::ffmpeg::check().map_err(CaptureError::environment)?;
         if self.recording {
             return Err(CaptureError::environment(RECORDING_RUNNING));
         }

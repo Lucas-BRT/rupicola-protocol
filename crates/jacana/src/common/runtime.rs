@@ -273,7 +273,7 @@ impl Runtime {
 
     /// The program called `name`: the first one on `PATH`, or `name` itself when it is a path.
     pub(crate) fn find_program(name: impl AsRef<OsStr>) -> Option<PathBuf> {
-        Self::find_program_in(name.as_ref(), &std::env::var_os("PATH")?)
+        Self::find_program_in(name.as_ref(), &std::env::var_os("PATH").unwrap_or_default())
     }
 
     fn find_program_in(name: &OsStr, folders: &OsStr) -> Option<PathBuf> {

@@ -183,14 +183,14 @@ impl Plan {
         }
         let missing = capabilities.missing(self.needs());
         if !missing.is_empty() && !self.allow_degraded {
-            return Err(CaptureError::environment(format!(
-                "backend {backend} lacks: {}",
-                missing
-                    .iter()
-                    .map(|item| item.name())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            let names: Vec<_> = missing.iter().map(|item| item.name()).collect();
+            let mut message = format!("backend {backend} lacks: {}", names.join(", "));
+            if missing.contains(&Capability::Video)
+                && let Err(why) = crate::ffmpeg::check()
+            {
+                message = format!("{message} ({why})");
+            }
+            return Err(CaptureError::environment(message));
         }
         let warnings = missing
             .iter()

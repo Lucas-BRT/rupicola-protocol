@@ -222,3 +222,29 @@ mod unix {
         support::finish(&out);
     }
 }
+
+/// The agent stands for a machine without `ffmpeg`, which the test's own machine has.
+#[cfg(unix)]
+#[test]
+fn a_plan_with_a_clip_is_refused_before_it_starts_where_there_is_no_ffmpeg() {
+    let Some(local) = support::chromium() else {
+        return;
+    };
+    let command = ["JACANA_FFMPEG_BIN=/nowhere/ffmpeg", AGENT, local.id()];
+    let remote = RemoteBackend::connect("env", &command).unwrap();
+    let out = support::out_dir("remote-no-ffmpeg");
+    let record = plan(vec![Step::StartRecording]);
+    let error = run_plan(&remote, &record, &out).unwrap_err();
+    assert_eq!(error.class, ErrorClass::Environment);
+    assert!(error.message.ends_with("lacks: video"), "{}", error.message);
+    assert!(!out.exists(), "something started");
+
+    let degraded = Plan {
+        allow_degraded: true,
+        ..plan(vec![Step::StartRecording, checkpoint("page")])
+    };
+    let bundle = run_plan(&remote, &degraded, &out).unwrap();
+    assert_eq!(bundle.warnings.len(), 1, "{:?}", bundle.warnings);
+    assert_eq!(files(&out), ["page.png"]);
+    support::finish(&out);
+}

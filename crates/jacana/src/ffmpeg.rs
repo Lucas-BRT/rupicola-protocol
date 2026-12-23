@@ -5,8 +5,8 @@
 //! target directory. That build includes x264, so it is under the GPL: a program that ships it
 //! must follow that licence for it. A copy of the licence sits in the folder above the binary's.
 
-use crate::backend::messages::NO_FFMPEG;
-use crate::session::CaptureError;
+use crate::backend::messages::{FFMPEG_NOT_FOUND, NO_FFMPEG};
+use crate::common::runtime::Runtime;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
@@ -45,17 +45,14 @@ fn provided() -> PathBuf {
     PathBuf::from("ffmpeg")
 }
 
-/// Lets a backend refuse to record frames this build does not encode.
-///
-/// # Errors
-///
-/// An environment error when the `ffmpeg` feature is off.
-pub(crate) fn require() -> Result<(), CaptureError> {
-    if cfg!(feature = "ffmpeg") {
-        Ok(())
-    } else {
-        Err(CaptureError::environment(NO_FFMPEG))
+/// Whether there is an `ffmpeg` to run, or why there is none.
+pub(crate) fn check() -> Result<(), &'static str> {
+    if !cfg!(feature = "ffmpeg") {
+        return Err(NO_FFMPEG);
     }
+    Runtime::find_program(path())
+        .map(|_| ())
+        .ok_or(FFMPEG_NOT_FOUND)
 }
 
 pub(crate) fn command() -> Command {

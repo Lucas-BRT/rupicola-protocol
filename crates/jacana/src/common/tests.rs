@@ -394,7 +394,8 @@ fn cdp_backend_reports_cdp_id_and_capabilities() {
     let caps = backend.capabilities();
     assert!(caps.contains(Capability::Actions));
     assert!(caps.contains(Capability::UiTree));
-    assert!(caps.contains(Capability::Video));
+    let clips = crate::ffmpeg::check().is_ok();
+    assert_eq!(caps.contains(Capability::Video), clips);
     assert!(caps.contains(Capability::ColorScheme));
     assert!(caps.contains(Capability::Scale));
     assert!(caps.contains(Capability::FullPage));

@@ -110,10 +110,10 @@ impl Capabilities {
         Self(self.0 | item.bit())
     }
 
-    /// `self` with [`Capability::Video`] when this build can encode clips.
+    /// `self` with [`Capability::Video`] when there is an `ffmpeg` to encode clips.
     #[must_use]
-    pub(crate) const fn with_clips(self) -> Self {
-        if cfg!(feature = "ffmpeg") {
+    pub(crate) fn with_clips(self) -> Self {
+        if crate::ffmpeg::check().is_ok() {
             self.with(Capability::Video)
         } else {
             self

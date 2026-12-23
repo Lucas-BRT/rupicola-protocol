@@ -55,18 +55,20 @@ impl CdpBackend {
 }
 
 impl CdpBackend {
-    /// What a session can do.
-    pub(crate) const CAPABILITIES: Capabilities = Capabilities::of(&[
-        Capability::Actions,
-        Capability::Touch,
-        Capability::Waits,
-        Capability::UiTree,
-        Capability::Marks,
-        Capability::ColorScheme,
-        Capability::Scale,
-        Capability::FullPage,
-    ])
-    .with_clips();
+    /// What a session can do on this machine, which may have no `ffmpeg` for clips.
+    pub(crate) fn supported() -> Capabilities {
+        Capabilities::of(&[
+            Capability::Actions,
+            Capability::Touch,
+            Capability::Waits,
+            Capability::UiTree,
+            Capability::Marks,
+            Capability::ColorScheme,
+            Capability::Scale,
+            Capability::FullPage,
+        ])
+        .with_clips()
+    }
 }
 
 impl CaptureBackend for CdpBackend {
@@ -75,7 +77,7 @@ impl CaptureBackend for CdpBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Self::CAPABILITIES
+        Self::supported()
     }
 
     fn start(
