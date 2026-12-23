@@ -12,12 +12,8 @@ mod flavour {
     #[allow(unused_imports)]
     use tokio::test as async_test;
 
-    /// Moves the displays and names this flavour's tests use away from the other flavour's,
+    /// Moves the names this flavour's tests use away from the other flavour's,
     /// so both can run at once.
-    #[maybe_async_cfg::only_if(sync)]
-    const SLOT: u16 = 0;
-    #[maybe_async_cfg::only_if(async)]
-    const SLOT: u16 = 10;
     #[maybe_async_cfg::only_if(sync)]
     const TAG: &str = "sync";
     #[maybe_async_cfg::only_if(async)]
@@ -37,7 +33,6 @@ mod flavour {
     const WARMUP_MS: u64 = 100;
     /// Display number of the annotation test; distinct from every other test.
     #[cfg(unix)]
-    const ANNOTATE_DISPLAY: u16 = 94 - SLOT;
     /// Pause that gives the clip some length.
     #[cfg(unix)]
     const CLIP_MS: u64 = 600;
@@ -85,15 +80,9 @@ mod flavour {
             ],
             allow_degraded: false,
         };
-        let bundle = run_plan(
-            &LinuxX11Backend {
-                display_num: ANNOTATE_DISPLAY,
-            },
-            &plan,
-            &out_dir,
-        )
-        .await
-        .unwrap();
+        let bundle = run_plan(&LinuxX11Backend::default(), &plan, &out_dir)
+            .await
+            .unwrap();
         let effective = bundle
             .effective_environment
             .as_ref()

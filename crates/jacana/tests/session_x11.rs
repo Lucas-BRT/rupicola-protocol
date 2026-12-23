@@ -13,12 +13,8 @@ mod flavour {
     #[allow(unused_imports)]
     use tokio::test as async_test;
 
-    /// Moves the displays and names this flavour's tests use away from the other flavour's,
+    /// Moves the names this flavour's tests use away from the other flavour's,
     /// so both can run at once.
-    #[maybe_async_cfg::only_if(sync)]
-    const SLOT: u16 = 0;
-    #[maybe_async_cfg::only_if(async)]
-    const SLOT: u16 = 10;
     #[maybe_async_cfg::only_if(sync)]
     const TAG: &str = "sync";
     #[maybe_async_cfg::only_if(async)]
@@ -31,12 +27,6 @@ mod flavour {
     use jacana_protocol::{CoordinateSpace, SnapshotSource, WidgetKind};
     use std::{fs, path::PathBuf, process::Command};
 
-    /// Display numbers, one per test since the tests run in parallel, and distinct from the
-    /// one the legacy test uses.
-    const CLIP_DISPLAY: u16 = 93 - SLOT;
-    const MISSING_TARGET_DISPLAY: u16 = 92 - SLOT;
-    const UNSAFE_ID_DISPLAY: u16 = 91 - SLOT;
-    const ATSPI_DISPLAY: u16 = 90 - SLOT;
     const VIEWPORT: [u32; 2] = [320, 240];
     const GTK4_VIEWPORT: [u32; 2] = [640, 480];
     /// Pause between the two checkpoints, so the clip has some length.
@@ -86,19 +76,74 @@ mod flavour {
             ],
             allow_degraded: false,
         };
-        let bundle = run_plan(
-            &LinuxX11Backend {
-                display_num: CLIP_DISPLAY,
-            },
-            &plan,
-            &out,
-        )
-        .await
-        .unwrap();
+        let bundle = run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap();
         assert_eq!(bundle.checkpoints.len(), 2);
         assert!(bundle.checkpoints.iter().all(|c| c.png.is_file()));
         assert!(bundle.clips[0].mp4.is_file());
         assert!(!out.join(".recording.mp4").exists());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// Another X server, stopped when dropped.
+    struct OtherServer {
+        process: std::process::Child,
+        display_num: u16,
+    }
+
+    impl OtherServer {
+        fn start() -> Self {
+            let mut process = Command::new("Xvfb")
+                .args(["-nolisten", "tcp", "-displayfd", "1"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut report = String::new();
+            let stdout = process.stdout.take().unwrap();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(stdout), &mut report).unwrap();
+            Self {
+                process,
+                display_num: report.trim().parse().unwrap(),
+            }
+        }
+    }
+
+    impl Drop for OtherServer {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    #[sync_test]
+    #[async_test]
+    async fn a_display_in_use_is_refused_instead_of_captured() {
+        if !available("Xvfb") {
+            return;
+        }
+        let other = OtherServer::start();
+        let out = std::env::temp_dir().join(format!("jacana-{TAG}-session-x11-in-use"));
+        let plan = Plan {
+            target: Target {
+                command: "sleep".to_owned(),
+                args: vec![TARGET_SECONDS.to_owned()],
+            },
+            environment: Environment::new(VIEWPORT),
+            steps: Vec::new(),
+            allow_degraded: false,
+        };
+        let taken = LinuxX11Backend {
+            display_num: Some(other.display_num),
+        };
+        let error = run_plan(&taken, &plan, &out).await.unwrap_err();
+        assert_eq!(error.class, jacana::session::ErrorClass::Environment);
+        assert!(error.message.contains("in use"), "{error}");
+        // Without a number, the session takes a display of its own.
+        run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap();
         let _ = fs::remove_dir_all(&out);
     }
 
@@ -118,15 +163,9 @@ mod flavour {
             steps: Vec::new(),
             allow_degraded: false,
         };
-        let error = run_plan(
-            &LinuxX11Backend {
-                display_num: MISSING_TARGET_DISPLAY,
-            },
-            &plan,
-            &out,
-        )
-        .await
-        .unwrap_err();
+        let error = run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap_err();
         assert_eq!(error.class, jacana::session::ErrorClass::Target);
         let _ = fs::remove_dir_all(&out);
     }
@@ -147,15 +186,9 @@ mod flavour {
             allow_degraded: false,
         };
         let out = std::env::temp_dir().join(format!("jacana-{TAG}-session-x11-id"));
-        let error = run_plan(
-            &LinuxX11Backend {
-                display_num: UNSAFE_ID_DISPLAY,
-            },
-            &plan,
-            &out,
-        )
-        .await
-        .unwrap_err();
+        let error = run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap_err();
         assert!(error.message.contains("valid id"));
         assert!(!out.exists());
     }
@@ -188,15 +221,9 @@ mod flavour {
             }],
             allow_degraded: false,
         };
-        let bundle = run_plan(
-            &LinuxX11Backend {
-                display_num: ATSPI_DISPLAY,
-            },
-            &plan,
-            &out,
-        )
-        .await
-        .unwrap();
+        let bundle = run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap();
         let checkpoint = &bundle.checkpoints[0];
         let timing = checkpoint
             .timing

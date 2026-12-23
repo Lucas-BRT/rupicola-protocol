@@ -13,12 +13,8 @@ mod flavour {
     #[allow(unused_imports)]
     use tokio::test as async_test;
 
-    /// Moves the displays and names this flavour's tests use away from the other flavour's,
+    /// Moves the names this flavour's tests use away from the other flavour's,
     /// so both can run at once.
-    #[maybe_async_cfg::only_if(sync)]
-    const SLOT: u16 = 0;
-    #[maybe_async_cfg::only_if(async)]
-    const SLOT: u16 = 10;
     #[maybe_async_cfg::only_if(sync)]
     const TAG: &str = "sync";
     #[maybe_async_cfg::only_if(async)]
@@ -40,8 +36,6 @@ mod flavour {
     const MENU_MS: u64 = 800;
     /// A blank frame compresses to almost nothing; a drawn window does not.
     const MIN_FRAME_BYTES: u64 = 20_000;
-    /// Unusual display number, so the test cannot clash with a developer's own Xvfb.
-    const TEST_DISPLAY: u16 = 87 - SLOT;
 
     fn available(tool: &str) -> bool {
         Command::new("which")
@@ -101,10 +95,7 @@ mod flavour {
             ],
             allow_degraded: false,
         };
-        let backend = LinuxWaylandBackend {
-            display_num: TEST_DISPLAY,
-            ..LinuxWaylandBackend::default()
-        };
+        let backend = LinuxWaylandBackend::default();
         let bundle = run_plan(&backend, &plan, &out).await.unwrap();
         assert_eq!(bundle.checkpoints.len(), 2);
         for checkpoint in &bundle.checkpoints {
@@ -146,7 +137,6 @@ mod flavour {
         };
         let backend = LinuxWaylandBackend {
             compositor: "no-such-compositor".to_owned(),
-            display_num: TEST_DISPLAY - 1,
             ..LinuxWaylandBackend::default()
         };
         let error = run_plan(&backend, &plan, &out).await.unwrap_err();

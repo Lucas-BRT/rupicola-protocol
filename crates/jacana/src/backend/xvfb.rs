@@ -6,10 +6,15 @@
 use super::messages::NO_UI_TREE_WAIT;
 use crate::session::{CaptureError, WaitCondition};
 use jacana_protocol::UiAction;
+use std::ops::RangeInclusive;
+use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 
-/// Time Xvfb gets to open its display before anything connects.
-pub(crate) const XVFB_SETTLE_MS: u64 = 500;
+/// Milliseconds between looks at a starting Xvfb, and how many looks it gets.
+pub(crate) const XVFB_POLL_MS: u64 = 20;
+pub(crate) const XVFB_POLLS: u32 = 500;
+/// Displays tried when the backend names none: above those desktops and nested servers take.
+const FREE_DISPLAYS: RangeInclusive<u16> = 100..=999;
 /// Colour depth of the virtual screen, in bits.
 const SCREEN_DEPTH: u32 = 24;
 /// Frames per second of recorded clips.
@@ -106,7 +111,6 @@ pub(crate) struct Screen {
     display: String,
     size: String,
     center: [i32; 2],
-    depth: String,
 }
 
 impl Screen {
@@ -120,7 +124,6 @@ impl Screen {
                 i32::try_from(width / 2).unwrap_or(0),
                 i32::try_from(height / 2).unwrap_or(0),
             ],
-            depth: format!("{width}x{height}x{SCREEN_DEPTH}"),
         }
     }
 
@@ -134,15 +137,49 @@ impl Screen {
         self.center
     }
 
-    /// The command that starts the X server.
-    pub(crate) fn server(&self) -> Command {
+    /// The displays to try, in order: only `display_num` when it is set.
+    pub(crate) fn candidates(display_num: Option<u16>) -> RangeInclusive<u16> {
+        display_num.map_or(FREE_DISPLAYS, |num| num..=num)
+    }
+
+    /// The command that starts an X server with a screen of `viewport` pixels on display
+    /// `:display_num`. The server exits when the display is taken.
+    ///
+    /// `-displayfd` would pick a free display by itself, but a server started with it creates no
+    /// lock file, so another server can take the same display while the session runs.
+    pub(crate) fn server(display_num: u16, viewport: [u32; 2]) -> Command {
+        let [width, height] = viewport;
         let mut command = Command::new("Xvfb");
         command
-            .args([&self.display, "-screen", "0", &self.depth])
+            .args([&format!(":{display_num}"), "-screen", "0"])
+            .arg(format!("{width}x{height}x{SCREEN_DEPTH}"))
             .args(["-nolisten", "tcp"])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    /// Whether the process `pid` owns display `:display_num` and accepts connections on it.
+    ///
+    /// The lock file is what tells the session's own server from another one that already
+    /// answers on that display.
+    pub(crate) fn is_served_by(display_num: u16, pid: u32) -> bool {
+        let owner = std::fs::read_to_string(format!("/tmp/.X{display_num}-lock"));
+        owner.is_ok_and(|text| text.trim().parse() == Ok(pid))
+            && UnixStream::connect(format!("/tmp/.X11-unix/X{display_num}")).is_ok()
+    }
+
+    /// The message for a server that ended without serving a display.
+    pub(crate) fn no_display(display_num: Option<u16>) -> CaptureError {
+        CaptureError::environment(display_num.map_or_else(
+            || "Xvfb could not open any display".to_owned(),
+            |num| {
+                format!(
+                    "Xvfb could not open display :{num}; it is probably in use (leave \
+                     `display_num` unset to take a free one)"
+                )
+            },
+        ))
     }
 
     /// `ffmpeg` arguments that read the display, up to the output file.
@@ -273,6 +310,12 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_display_is_the_only_one_tried() {
+        assert_eq!(Screen::candidates(Some(72)), 72..=72);
+        assert_eq!(Screen::candidates(None), FREE_DISPLAYS);
+    }
 
     #[test]
     fn moves_maps_drag_and_swipe_to_pointer_drag() {

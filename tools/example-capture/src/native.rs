@@ -3,7 +3,6 @@ use crate::media::Walkthrough;
 use jacana::session::{Environment, Target};
 use jacana::sync::LinuxX11Backend;
 
-const DISPLAY: u16 = 98;
 const VIEWPORT: [u32; 2] = [1024, 768];
 const WARMUP_MS: u64 = 2500;
 const HOLD_MS: u64 = 1500;
@@ -25,7 +24,5 @@ pub fn capture(framework: &str, command: &str) -> Result<(), String> {
             .join(framework)
             .join("media"),
     }
-    .record(&LinuxX11Backend {
-        display_num: DISPLAY,
-    })
+    .record(&LinuxX11Backend::default())
 }

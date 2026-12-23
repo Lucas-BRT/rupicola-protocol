@@ -22,8 +22,6 @@ const GTK_VIEWPORT: [u32; 2] = [640, 480];
 const GTK_WARMUP_MS: u64 = 1200;
 #[cfg(unix)]
 const GTK_HOLD_MS: u64 = 1500;
-#[cfg(unix)]
-const GTK_DISPLAY: u16 = 93;
 
 fn ann(x: f64, y: f64, width: f64, height: f64, label: &str) -> AnnotationBox {
     AnnotationBox {
@@ -200,9 +198,7 @@ fn capture_gtk4_app(root: &Path) {
         ],
         out: root.join("examples/apps/medium/notes/gtk4/media"),
     }
-    .record(&LinuxX11Backend {
-        display_num: GTK_DISPLAY,
-    })
+    .record(&LinuxX11Backend::default())
     .expect("capture gtk4-notes");
 }
 

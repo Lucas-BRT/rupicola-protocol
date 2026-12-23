@@ -54,8 +54,17 @@ impl Child {
         self.inner.wait()
     }
 
+    /// The process's id; `None` once it was seen to end.
+    #[cfg(unix)]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the tokio child has no id once it ended"
+    )]
+    pub(crate) fn id(&self) -> Option<u32> {
+        Some(self.inner.id())
+    }
+
     /// Whether the process has already ended.
-    #[cfg_attr(unix, allow(dead_code))]
     pub(crate) fn has_exited(&mut self) -> bool {
         matches!(self.inner.try_wait(), Ok(Some(_)))
     }

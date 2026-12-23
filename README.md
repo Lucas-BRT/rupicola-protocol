@@ -144,7 +144,7 @@ use jacana::asynchronous::LinuxX11Backend;
 use jacana::session::{Environment, Plan, Step, Target};
 use jacana_protocol::UiAction;
 
-let backend = LinuxX11Backend { display_num: 95 };
+let backend = LinuxX11Backend::default();
 let plan = Plan {
     target: Target { command: "./my-gtk-app".to_owned(), args: Vec::new() },
     environment: Environment::new([640, 480]),
@@ -234,6 +234,7 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 - Everything that runs a capture moved under the module of the feature you chose: `jacana::sync::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}` or `jacana::asynchronous::{...}`. The shared types stay in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
 - `WebBackend::discover` and `CdpBackend::discover` are provided by the `WebDiscovery` and `CdpDiscovery` traits of the module you chose, and are `async` in `asynchronous`. `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
+- `display_num` of `LinuxX11Backend` and `LinuxWaylandBackend` is an `Option<u16>`: unset, the default, takes the first free display. A display already in use is now an error; before, the session silently captured and clicked on whatever was running there.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 
 ## Upgrading from 0.2.0

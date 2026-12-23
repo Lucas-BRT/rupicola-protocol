@@ -36,8 +36,13 @@ impl Child {
         self.inner.wait().await
     }
 
+    /// The process's id; `None` once it was seen to end.
+    #[cfg(unix)]
+    pub(crate) fn id(&self) -> Option<u32> {
+        self.inner.id()
+    }
+
     /// Whether the process has already ended.
-    #[cfg_attr(unix, allow(dead_code))]
     pub(crate) fn has_exited(&mut self) -> bool {
         matches!(self.inner.try_wait(), Ok(Some(_)))
     }

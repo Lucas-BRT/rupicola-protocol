@@ -2,8 +2,6 @@ use crate::session::Target;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Display number of the Xvfb the nested compositor draws on, unless the backend sets one.
-const DEFAULT_DISPLAY_NUM: u16 = 88;
 /// Milliseconds between looks for the compositor's socket, and how many looks.
 pub(crate) const SOCKET_POLLS: u32 = 50;
 pub(crate) const SOCKET_POLL_MS: u64 = 100;
@@ -20,8 +18,9 @@ pub(crate) const SCRATCH_DIRS: [&str; 5] = ["runtime", "home", "config", "cache"
 pub struct LinuxWaylandBackend {
     pub compositor: String,
     pub socket_name: String,
-    /// X display the nested compositor draws on, for the session contract.
-    pub display_num: u16,
+    /// X display to start for the nested compositor to draw on; the first free one when unset.
+    /// A display already in use is an error.
+    pub display_num: Option<u16>,
 }
 
 impl Default for LinuxWaylandBackend {
@@ -29,7 +28,7 @@ impl Default for LinuxWaylandBackend {
         Self {
             compositor: "cosmic-comp".to_owned(),
             socket_name: "jacana-wayland-0".to_owned(),
-            display_num: DEFAULT_DISPLAY_NUM,
+            display_num: None,
         }
     }
 }

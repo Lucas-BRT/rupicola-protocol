@@ -14,7 +14,7 @@ pub(crate) mod flavour {
     use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
     use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
     use crate::backend::xvfb::{
-        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, Screen, XVFB_SETTLE_MS,
+        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, Screen, XVFB_POLL_MS, XVFB_POLLS,
     };
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
@@ -42,23 +42,23 @@ pub(crate) mod flavour {
     }
 
     impl XvfbSession {
-        /// Starts Xvfb as display `display_num`, sized to `viewport`; files go under `out`.
+        /// Starts Xvfb as display `display_num`, or as the first free one, sized to `viewport`;
+        /// files go under `out`.
         ///
         /// # Errors
         ///
-        /// An environment error when the output directory or Xvfb cannot be set up.
+        /// An environment error when the output directory or Xvfb cannot be set up, or when the
+        /// display is already in use.
         pub(crate) async fn open(
-            display_num: u16,
+            display_num: Option<u16>,
             viewport: [u32; 2],
             out: &Path,
         ) -> Result<Self, CaptureError> {
             Runtime::create_dir_all(out)
                 .await
                 .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
-            let screen = Screen::new(display_num, viewport);
-            let xvfb = Runtime::spawn(screen.server())
-                .map_err(|e| CaptureError::environment(format!("spawn Xvfb: {e}")))?;
-            Runtime::sleep(XVFB_SETTLE_MS).await;
+            let (xvfb, display) = Self::start_server(display_num, viewport).await?;
+            let screen = Screen::new(display, viewport);
             Ok(Self {
                 pointer: screen.center(),
                 screen,
@@ -71,6 +71,41 @@ pub(crate) mod flavour {
                 atspi_viewport: viewport,
                 atspi_scale: 1.0,
             })
+        }
+
+        /// Starts Xvfb on the first display it can take; returns it with the display's number.
+        async fn start_server(
+            display_num: Option<u16>,
+            viewport: [u32; 2],
+        ) -> Result<(Child, u16), CaptureError> {
+            for candidate in Screen::candidates(display_num) {
+                let mut server = Runtime::spawn(Screen::server(candidate, viewport))
+                    .map_err(|e| CaptureError::environment(format!("spawn Xvfb: {e}")))?;
+                if Self::opens_display(&mut server, candidate).await? {
+                    return Ok((server, candidate));
+                }
+            }
+            Err(Screen::no_display(display_num))
+        }
+
+        /// Waits until `server` serves display `:display_num`; false when it exits instead,
+        /// because the display is taken.
+        async fn opens_display(server: &mut Child, display_num: u16) -> Result<bool, CaptureError> {
+            for _ in 0..XVFB_POLLS {
+                if server.has_exited() {
+                    return Ok(false);
+                }
+                if server
+                    .id()
+                    .is_some_and(|pid| Screen::is_served_by(display_num, pid))
+                {
+                    return Ok(true);
+                }
+                Runtime::sleep(XVFB_POLL_MS).await;
+            }
+            Err(CaptureError::environment(format!(
+                "Xvfb did not open display :{display_num} in time"
+            )))
         }
 
         /// The display name, such as `:93`.

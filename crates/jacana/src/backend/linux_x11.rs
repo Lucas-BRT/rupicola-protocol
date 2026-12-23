@@ -1,21 +1,11 @@
 use crate::session::Target;
 use std::process::{Command, Stdio};
 
-/// Display number of the Xvfb a backend uses unless it sets one.
-const DEFAULT_DISPLAY_NUM: u16 = 95;
-
 /// Headless Linux X11 backend using `Xvfb` + `ffmpeg -f x11grab`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct LinuxX11Backend {
-    pub display_num: u16,
-}
-
-impl Default for LinuxX11Backend {
-    fn default() -> Self {
-        Self {
-            display_num: DEFAULT_DISPLAY_NUM,
-        }
-    }
+    /// X display to start; the first free one when unset. A display already in use is an error.
+    pub display_num: Option<u16>,
 }
 
 impl LinuxX11Backend {
