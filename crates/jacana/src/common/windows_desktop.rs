@@ -64,8 +64,10 @@ impl WindowsDesktop {
                 size[0], size[1], screen[0], screen[1]
             )));
         }
-        // Where the session takes it to be; left anywhere else, it could be over a widget.
-        Self::send(&[Event::move_to(size.map(|side| side / 2), screen)])?;
+        // Out of the way while the window opens, wherever Windows puts it first: a widget that
+        // showed up under the pointer would look hovered. Not the bottom corner, which hides
+        // every window.
+        Self::send(&[Event::move_to([screen[0] - 1, 0], screen)])?;
         let others = Window::visible();
         let app = Runtime::spawn(WindowsDesktopBackend::app(program))
             .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
@@ -99,6 +101,8 @@ impl WindowsDesktop {
             }
             Runtime::sleep(WINDOW_POLL_MS);
         }
+        // Where the session takes it to be.
+        Self::send(&[Event::move_to(size.map(|side| side / 2), screen)])?;
         desktop.focus();
         Ok(desktop)
     }
