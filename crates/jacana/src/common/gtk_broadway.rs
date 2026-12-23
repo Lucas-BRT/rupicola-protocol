@@ -50,7 +50,7 @@ pub(crate) mod flavour {
         /// The page shows a canvas, so only what works on screen coordinates carries over
         /// from the web session.
         fn capabilities(&self) -> Capabilities {
-            Capabilities::of(&[Capability::Pointer, Capability::Video])
+            Capabilities::of(&[Capability::Pointer]).with_clips()
         }
 
         async fn start(

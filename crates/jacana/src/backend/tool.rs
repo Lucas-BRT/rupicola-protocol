@@ -1,11 +1,11 @@
 use crate::session::CaptureError;
 use std::process::{Command, Stdio};
 
-/// An external program a backend needs on `PATH`.
+/// An external program a backend needs, by its name on `PATH` or its path.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Tool(pub &'static str);
+pub(crate) struct Tool<'a>(pub &'a str);
 
-impl Tool {
+impl Tool<'_> {
     /// The command that tells whether the program is on `PATH`.
     pub(crate) fn probe(self) -> Command {
         let mut command = Command::new("which");

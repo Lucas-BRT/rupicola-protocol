@@ -189,7 +189,7 @@ impl Screen {
     ///
     /// `interactive` leaves stdin open so a recording can be told to quit with `q`.
     pub(crate) fn grab(&self, interactive: bool) -> Command {
-        let mut command = Command::new("ffmpeg");
+        let mut command = crate::ffmpeg::command();
         if !interactive {
             command.arg("-nostdin");
         }

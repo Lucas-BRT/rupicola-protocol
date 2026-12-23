@@ -144,14 +144,14 @@ impl Runtime {
     }
 
     /// Whether `tool` is on `PATH`.
-    pub(crate) async fn is_available(tool: Tool) -> bool {
+    pub(crate) async fn is_available(tool: Tool<'_>) -> bool {
         Self::status(tool.probe())
             .await
             .is_ok_and(|status| status.success())
     }
 
     /// Resolves `tool` on `PATH` when available.
-    pub(crate) async fn resolve_tool(tool: Tool) -> Option<std::path::PathBuf> {
+    pub(crate) async fn resolve_tool(tool: Tool<'_>) -> Option<std::path::PathBuf> {
         let output = Self::output(tool.locate()).await.ok()?;
         if !output.status.success() {
             return None;
@@ -163,7 +163,7 @@ impl Runtime {
     /// # Errors
     ///
     /// An environment error naming the program when it is not on `PATH`.
-    pub(crate) async fn require(tool: Tool) -> Result<(), CaptureError> {
+    pub(crate) async fn require(tool: Tool<'_>) -> Result<(), CaptureError> {
         if Self::is_available(tool).await {
             Ok(())
         } else {

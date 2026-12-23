@@ -108,11 +108,11 @@ pub(crate) mod flavour {
             Capabilities::of(&[
                 Capability::Actions,
                 Capability::UiTree,
-                Capability::Video,
                 Capability::ColorScheme,
                 Capability::Scale,
                 Capability::FullPage,
             ])
+            .with_clips()
         }
 
         async fn start(
@@ -1211,6 +1211,7 @@ pub(crate) mod flavour {
         }
 
         async fn start_recording(&mut self) -> Result<(), CaptureError> {
+            crate::ffmpeg::require()?;
             let dir = self.artifacts.file(FRAMES_DIR);
             let _ = Runtime::remove_dir_all(&dir).await;
             Runtime::create_dir_all(&dir)

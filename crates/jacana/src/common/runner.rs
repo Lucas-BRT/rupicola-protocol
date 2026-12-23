@@ -9,6 +9,7 @@
     async(feature = "async")
 )]
 pub(crate) mod flavour {
+    #[cfg(feature = "ffmpeg")]
     use crate::common::annotate::flavour::annotate_som_png;
     use crate::common::rt::Runtime;
     use crate::common::traits::flavour::{CaptureBackend, CaptureSession, VisionDetector};
@@ -180,7 +181,11 @@ pub(crate) mod flavour {
         }
         if Runtime::exists(&checkpoint.png).await {
             let som_path = checkpoint.png.with_extension("som.png");
-            match annotate_som_png(&checkpoint.png, &som_path, snap).await {
+            #[cfg(feature = "ffmpeg")]
+            let rendered = annotate_som_png(&checkpoint.png, &som_path, snap).await;
+            #[cfg(not(feature = "ffmpeg"))]
+            let rendered = Err(crate::backend::messages::NO_FFMPEG);
+            match rendered {
                 Ok(rendered) => {
                     checkpoint.som_png = Some(som_path);
                     checkpoint.som_marks = Some(rendered);

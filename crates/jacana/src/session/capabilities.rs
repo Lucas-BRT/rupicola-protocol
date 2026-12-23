@@ -83,6 +83,16 @@ impl Capabilities {
         Self(self.0 | item.bit())
     }
 
+    /// `self` with [`Capability::Video`] when this build can encode clips.
+    #[must_use]
+    pub(crate) const fn with_clips(self) -> Self {
+        if cfg!(feature = "ffmpeg") {
+            self.with(Capability::Video)
+        } else {
+            self
+        }
+    }
+
     /// The capabilities in `needed` that `self` lacks.
     #[must_use]
     pub fn missing(self, needed: Self) -> Vec<Capability> {

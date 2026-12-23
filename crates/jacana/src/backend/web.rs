@@ -156,7 +156,7 @@ impl Encoder {
 
     /// The `ffmpeg` command that encodes the frames listed in `list` into `mp4`.
     pub(crate) fn command(list: &Path, mp4: &Path) -> Command {
-        let mut command = Command::new("ffmpeg");
+        let mut command = crate::ffmpeg::command();
         command
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
             .arg(list)

@@ -6,11 +6,14 @@
 //! backend cannot honour unless the plan allows a degraded run. Every process is started
 //! with `kill_on_drop`, so a session that is dropped without `finish` still cleans up.
 
+#[cfg(unix)]
+pub use crate::backend::GtkBroadwayBackend;
 pub use crate::backend::{
     AndroidAdbBackend, CdpBackend, CommandVisionDetector, VisionDetection, WebBackend,
 };
-#[cfg(unix)]
-pub use crate::backend::{GtkBroadwayBackend, LinuxWaylandBackend, LinuxX11Backend};
+#[cfg(all(unix, feature = "ffmpeg"))]
+pub use crate::backend::{LinuxWaylandBackend, LinuxX11Backend};
+#[cfg(feature = "ffmpeg")]
 pub use crate::common::annotate::asynchronous::{
     annotate_png, annotate_som_png, annotate_video, mp4_to_gif,
 };

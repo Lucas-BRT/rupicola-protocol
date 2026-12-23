@@ -21,23 +21,24 @@ pub(crate) mod flavour {
     use std::path::PathBuf;
 
     const NODE_TOOL: &str = "node";
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const FFMPEG_TOOL: &str = "ffmpeg";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const XVFB_TOOL: &str = "Xvfb";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const PYTHON3_TOOL: &str = "python3";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const DBUS_DAEMON_TOOL: &str = "dbus-daemon";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const WAYLAND_COMPOSITORS: [&str; 2] = ["cosmic-comp", "weston"];
 
     const PLAYWRIGHT_DEP: &str = "playwright (JACANA_PLAYWRIGHT_DIR)";
     const PLAYWRIGHT_GUIDANCE: &str = "Install Node.js and Playwright (`npm install playwright`), then set JACANA_PLAYWRIGHT_DIR (https://playwright.dev/docs/intro).";
     const CHROMIUM_DEP: &str = "chromium | google-chrome | brave | microsoft-edge";
     const CHROMIUM_GUIDANCE: &str = "Install a Chromium-family browser using your OS package manager (e.g. `apt install chromium`, `brew install --cask chromium`) or from https://www.chromium.org/getting-involved/download-chromium/.";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const X11_GUIDANCE: &str = "Install Xvfb, ffmpeg, python3, libX11, and libXtst (e.g. `apt install xvfb ffmpeg python3 libx11-6 libxtst6`).";
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     const WAYLAND_GUIDANCE: &str =
         "Install Xvfb, ffmpeg, python3, dbus-daemon, and cosmic-comp or weston.";
     #[cfg(unix)]
@@ -105,11 +106,11 @@ pub(crate) mod flavour {
             capabilities: Capabilities::of(&[
                 Capability::Actions,
                 Capability::UiTree,
-                Capability::Video,
                 Capability::ColorScheme,
                 Capability::Scale,
                 Capability::FullPage,
-            ]),
+            ])
+            .with_clips(),
             detected_binaries: detected,
             missing_dependencies: missing,
             install_guidance: PLAYWRIGHT_GUIDANCE.to_owned(),
@@ -142,11 +143,11 @@ pub(crate) mod flavour {
             Capabilities::of(&[
                 Capability::Actions,
                 Capability::UiTree,
-                Capability::Video,
                 Capability::ColorScheme,
                 Capability::Scale,
                 Capability::FullPage,
-            ]),
+            ])
+            .with_clips(),
         );
 
         BackendReport {
@@ -161,11 +162,23 @@ pub(crate) mod flavour {
         }
     }
 
-    #[cfg(unix)]
+    /// The `ffmpeg` this build runs, when it is there.
+    #[cfg(all(unix, feature = "ffmpeg"))]
+    async fn resolve_ffmpeg() -> Option<PathBuf> {
+        let ffmpeg = crate::ffmpeg::path();
+        Runtime::resolve_tool(Tool(ffmpeg.to_str()?)).await
+    }
+
+    #[cfg(all(unix, feature = "ffmpeg"))]
     async fn probe_x11() -> BackendReport {
         let mut detected = Vec::new();
         let mut missing = Vec::new();
-        for tool in [XVFB_TOOL, FFMPEG_TOOL, PYTHON3_TOOL] {
+        if let Some(path) = resolve_ffmpeg().await {
+            detected.push(path);
+        } else {
+            missing.push(FFMPEG_TOOL.to_owned());
+        }
+        for tool in [XVFB_TOOL, PYTHON3_TOOL] {
             if let Some(path) = Runtime::resolve_tool(Tool(tool)).await {
                 detected.push(path);
             } else {
@@ -184,11 +197,16 @@ pub(crate) mod flavour {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "ffmpeg"))]
     async fn probe_wayland() -> BackendReport {
         let mut detected = Vec::new();
         let mut missing = Vec::new();
-        for tool in [XVFB_TOOL, FFMPEG_TOOL, PYTHON3_TOOL, DBUS_DAEMON_TOOL] {
+        if let Some(path) = resolve_ffmpeg().await {
+            detected.push(path);
+        } else {
+            missing.push(FFMPEG_TOOL.to_owned());
+        }
+        for tool in [XVFB_TOOL, PYTHON3_TOOL, DBUS_DAEMON_TOOL] {
             if let Some(path) = Runtime::resolve_tool(Tool(tool)).await {
                 detected.push(path);
             } else {
@@ -242,7 +260,7 @@ pub(crate) mod flavour {
             label: "GTK4 Broadway (Linux)".to_owned(),
             kind: BackendKind::Desktop,
             available: missing.is_empty(),
-            capabilities: Capabilities::of(&[Capability::Pointer, Capability::Video]),
+            capabilities: Capabilities::of(&[Capability::Pointer]).with_clips(),
             detected_binaries: detected,
             missing_dependencies: missing,
             install_guidance: BROADWAY_GUIDANCE.to_owned(),
@@ -257,7 +275,6 @@ pub(crate) mod flavour {
         } else {
             missing.push(ADB.to_owned());
         }
-        let _ = FFMPEG_TOOL;
         BackendReport {
             id: "mobile-android-adb".to_owned(),
             label: "Android (ADB)".to_owned(),
@@ -317,11 +334,11 @@ pub(crate) mod flavour {
             capabilities: Capabilities::of(&[
                 Capability::Actions,
                 Capability::UiTree,
-                Capability::Video,
                 Capability::ColorScheme,
                 Capability::Scale,
                 Capability::FullPage,
-            ]),
+            ])
+            .with_clips(),
             detected_binaries: detected,
             missing_dependencies: missing,
             install_guidance: guidance.to_owned(),
@@ -358,7 +375,9 @@ pub(crate) mod flavour {
 
         #[cfg(unix)]
         {
+            #[cfg(feature = "ffmpeg")]
             reports.push(probe_x11().await);
+            #[cfg(feature = "ffmpeg")]
             reports.push(probe_wayland().await);
             reports.push(probe_broadway(node_found, module_found).await);
         }

@@ -6,7 +6,6 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
-const FFMPEG: &str = "ffmpeg";
 /// GIF filter: 10 fps, scaled down to `max_width`, with a generated palette.
 const GIF_FILTER: &str = "fps=10,scale='min({max_width},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse";
 const MIN_STROKE: f64 = 1.0;
@@ -97,7 +96,7 @@ pub(crate) struct Ffmpeg;
 
 impl Ffmpeg {
     fn command(input: &Path) -> Command {
-        let mut command = Command::new(FFMPEG);
+        let mut command = crate::ffmpeg::command();
         command
             .arg("-y")
             .arg("-i")

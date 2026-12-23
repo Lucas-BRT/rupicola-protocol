@@ -15,7 +15,7 @@ This walks through capturing a small page with `jacana`: describe the capture as
 ```toml
 [dependencies]
 jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop" }
-jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop", features = ["async"] }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", branch = "develop", features = ["async", "ffmpeg"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -28,11 +28,27 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 Both modules have the same names (`run_plan`, `CaptureBackend`, the backends, `annotate_png`, ...) and the same behaviour, and both features can be on at once. The rest of this guide uses `async`; with `sync`, import from `jacana::sync` and drop every `.await`.
 
+Clips, annotations, GIFs and the Linux X11 and Wayland backends need `ffmpeg`. Pick where it comes from:
+
+| Feature | `ffmpeg` that runs |
+| :--- | :--- |
+| `ffmpeg` | The one installed on the machine, found on `PATH`. |
+| `ffmpeg-vendored` | One the build downloads (Linux and Windows, x86_64 and arm64), so nobody has to install it. Turns `ffmpeg` on. |
+| neither | None: those functions and backends are not compiled, and the web backends do not offer video. Screenshots, UI trees and Android are unaffected. |
+
+With `ffmpeg-vendored`:
+
+- The build needs a network, `curl` and `tar` (`unzip` to build for Windows from Linux). It downloads a pinned build of 120 to 190 MB, checks its SHA-256 and keeps only the program (about 170 MB) in Cargo's build directory.
+- To distribute your program, copy the file `jacana::ffmpeg::path()` names next to your executable, where it is looked for first.
+- That `ffmpeg` is under the GPL because it includes x264. jacana stays MIT and only starts it as a separate program, but whoever distributes the binary must follow the GPL for it. Its `LICENSE.txt` is one folder above the binary's.
+
+With either feature, the environment variable `JACANA_FFMPEG_BIN` names another `ffmpeg` to run.
+
 > No release ships these names yet: depend on the branch as above, and pin a `rev` for reproducible builds. See [Usage as an External Dependency](#usage-as-an-external-dependency).
 
 ### 2. Install what the backend needs
 
-The web backend drives a browser through Playwright and encodes clips with `ffmpeg`:
+The web backend drives a browser through Playwright. Its clips also need an installed `ffmpeg`, unless you chose `ffmpeg-vendored`:
 
 ```sh
 npm install playwright
@@ -161,7 +177,7 @@ Each backend's `capabilities()` says what it can do; the [table below](#capture-
 
 ### 6. Annotate and make a GIF
 
-What a bundle holds can be annotated and turned into a GIF afterwards (both need `ffmpeg`, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
+What a bundle holds can be annotated and turned into a GIF afterwards (both need the `ffmpeg` or `ffmpeg-vendored` feature, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
 
 ```rust
 use jacana::asynchronous::{annotate_png, mp4_to_gif};
@@ -214,7 +230,7 @@ Until the next release, pin a commit of `develop` in your `Cargo.toml`:
 [dependencies]
 jacana-protocol = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>" }
 # Optional: include the capture engine
-jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>", features = ["async"] }
+jacana = { git = "https://github.com/Lucas-BRT/rupicola-protocol.git", rev = "<commit>", features = ["async", "ffmpeg"] }
 ```
 
 The `v0.3.0` tag and older ones hold the crates under their former names, `rupicola-protocol` and `rupicola-capture`.
@@ -231,6 +247,7 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 
   The old environment variables are no longer read. The wire format is unchanged by the rename.
 - Choose how captures run: enable the `sync` or the `async` feature of `jacana` (there is no default, and a build with neither fails).
+- Clips, annotations, GIFs, `LinuxX11Backend` and `LinuxWaylandBackend` now need the `ffmpeg` feature, which runs the installed `ffmpeg` as before, or `ffmpeg-vendored`, which brings one.
 - Everything that runs a capture moved under the module of the feature you chose: `jacana::sync::{run_plan, CaptureBackend, CaptureSession, WebBackend, LinuxX11Backend, annotate_png, ...}` or `jacana::asynchronous::{...}`. The shared types stay in `jacana::session` (`Plan`, `Step`, `Environment`, `Target`, `Bundle`, `CaptureError`, ...).
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
 - `WebBackend::discover` and `CdpBackend::discover` are provided by the `WebDiscovery` and `CdpDiscovery` traits of the module you chose, and are `async` in `asynchronous`. `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
