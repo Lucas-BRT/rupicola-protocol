@@ -83,20 +83,28 @@ impl CdpBackend {
     }
 }
 
+impl CdpBackend {
+    /// What a session can do.
+    pub(crate) const CAPABILITIES: Capabilities = Capabilities::of(&[
+        Capability::Actions,
+        Capability::Touch,
+        Capability::Waits,
+        Capability::UiTree,
+        Capability::Marks,
+        Capability::ColorScheme,
+        Capability::Scale,
+        Capability::FullPage,
+    ])
+    .with_clips();
+}
+
 impl CaptureBackend for CdpBackend {
     fn id(&self) -> &'static str {
         "web-chromium-cdp"
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::of(&[
-            Capability::Actions,
-            Capability::UiTree,
-            Capability::ColorScheme,
-            Capability::Scale,
-            Capability::FullPage,
-        ])
-        .with_clips()
+        Self::CAPABILITIES
     }
 
     fn start(
@@ -1024,7 +1032,9 @@ impl CaptureSession for CdpSession {
                 self.perform_focus(target_id, false)?;
             }
             UiAction::TypeText { target_id, text } => {
-                self.perform_focus(target_id, true)?;
+                if !target_id.is_empty() {
+                    self.perform_focus(target_id, true)?;
+                }
                 self.request(true, "Input.insertText", json!({ "text": text }))?;
             }
             UiAction::PressKey { key, modifiers } => {

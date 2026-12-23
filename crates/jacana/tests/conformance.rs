@@ -1,0 +1,446 @@
+//! What every backend owes its users: an action or wait it declares works and is seen by the
+//! application, and one it does not declare is refused.
+
+mod support;
+
+use jacana::session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition};
+use jacana::{CaptureBackend, run_plan};
+use jacana_protocol::UiAction;
+use std::path::Path;
+
+const VIEWPORT: [u32; 2] = [400, 300];
+/// Longest a wait may take, in milliseconds.
+const TIMEOUT_MS: u64 = 5000;
+/// The page the web backends show; it behaves like `fixtures/gtk4_app.py`.
+const PAGE: &str = "data:text/html,<body style='margin:0;height:2000px'>\
+    <button id=go onmouseenter=\"s.textContent='hovered'\" onclick=\"s.textContent='clicked'\" \
+    ondblclick=\"s.textContent='double-clicked'\" \
+    oncontextmenu=\"s.textContent='right-clicked';return false\">Go</button>\
+    <p id=s>idle</p><input id=field>";
+
+/// The application a backend shows, and what its widgets are called there.
+struct Fixture {
+    target: Target,
+    button: &'static str,
+    field: &'static str,
+}
+
+impl Fixture {
+    fn page() -> Self {
+        Self {
+            target: Target {
+                command: PAGE.to_owned(),
+                args: Vec::new(),
+            },
+            button: "go",
+            field: "field",
+        }
+    }
+
+    #[cfg(unix)]
+    fn gtk4() -> Self {
+        Self {
+            target: Target {
+                command: "/usr/bin/python3".to_owned(),
+                args: vec![format!(
+                    "{}/tests/fixtures/gtk4_app.py",
+                    env!("CARGO_MANIFEST_DIR")
+                )],
+            },
+            button: "Go",
+            field: "field",
+        }
+    }
+
+    /// One step of every kind but checkpoints and recordings.
+    fn every_step(&self) -> Vec<Step> {
+        let button = || self.button.to_owned();
+        let field = || self.field.to_owned();
+        let actions = [
+            UiAction::WaitMs { ms: 1 },
+            UiAction::ClickAt { x: 5.0, y: 5.0 },
+            UiAction::Drag {
+                from: [5.0, 200.0],
+                to: [50.0, 210.0],
+                steps: Some(2),
+            },
+            UiAction::Swipe {
+                from: [5.0, 200.0],
+                to: [50.0, 210.0],
+                duration_ms: Some(50),
+            },
+            UiAction::Scroll {
+                target_id: None,
+                dx: 0.0,
+                dy: 40.0,
+            },
+            UiAction::ScrollTo {
+                target_id: None,
+                x: 0.0,
+                y: 0.0,
+            },
+            UiAction::Hover {
+                target_id: button(),
+            },
+            UiAction::Click {
+                target_id: button(),
+            },
+            UiAction::DoubleClick {
+                target_id: button(),
+            },
+            UiAction::RightClick {
+                target_id: button(),
+            },
+            UiAction::Focus { target_id: field() },
+            UiAction::TypeText {
+                target_id: field(),
+                text: "a".to_owned(),
+            },
+            UiAction::TypeText {
+                target_id: String::new(),
+                text: "b".to_owned(),
+            },
+            UiAction::PressKey {
+                key: "Tab".to_owned(),
+                modifiers: Vec::new(),
+            },
+            UiAction::Scroll {
+                target_id: Some(button()),
+                dx: 0.0,
+                dy: 1.0,
+            },
+            UiAction::ScrollIntoView {
+                target_id: button(),
+            },
+            UiAction::ScrollToEnd { target_id: None },
+            UiAction::Pinch {
+                center: [100.0, 100.0],
+                scale: 1.1,
+                duration_ms: Some(50),
+            },
+        ];
+        let waits = [
+            WaitCondition::Delay { ms: 1 },
+            WaitCondition::Visible {
+                target_id: button(),
+            },
+            WaitCondition::Text {
+                text: "Go".to_owned(),
+            },
+        ];
+        actions
+            .into_iter()
+            .map(|action| Step::Action { action })
+            .chain(waits.map(|condition| Step::Wait { condition }))
+            .collect()
+    }
+
+    fn environment() -> Environment {
+        let mut environment = Environment::new(VIEWPORT);
+        environment.timeout_ms = Some(TIMEOUT_MS);
+        environment
+    }
+
+    /// Tries every step in one session, whatever the backend declares.
+    fn declares_what_it_does(&self, backend: &dyn CaptureBackend, out: &Path) {
+        let mut session = backend
+            .start(&self.target, &Self::environment(), out)
+            .unwrap();
+        // The application may still be opening its window.
+        session
+            .wait_for(&WaitCondition::Visible {
+                target_id: self.button.to_owned(),
+            })
+            .unwrap();
+        for step in self.every_step() {
+            let declared = backend.capabilities().missing(step.needs()).is_empty();
+            let outcome = match &step {
+                Step::Action { action } => session.perform(action),
+                Step::Wait { condition } => session.wait_for(condition),
+                other => unreachable!("{other:?} is not tried here"),
+            };
+            assert_eq!(
+                declared,
+                outcome.is_ok(),
+                "{} declares {declared} for {step:?}, which ended with {outcome:?}",
+                backend.id()
+            );
+        }
+        session.finish().unwrap();
+    }
+
+    /// Checks that the application sees what is done to its button.
+    fn sees_the_pointer(&self, backend: &dyn CaptureBackend, out: &Path) {
+        let capabilities = backend.capabilities();
+        let target_id = || self.button.to_owned();
+        let saw = |text: &str| Step::Wait {
+            condition: WaitCondition::Text {
+                text: text.to_owned(),
+            },
+        };
+        let steps = [
+            (
+                UiAction::Hover {
+                    target_id: target_id(),
+                },
+                "hovered",
+            ),
+            (
+                UiAction::Click {
+                    target_id: target_id(),
+                },
+                "clicked",
+            ),
+            (
+                UiAction::DoubleClick {
+                    target_id: target_id(),
+                },
+                "double-clicked",
+            ),
+            (
+                UiAction::RightClick {
+                    target_id: target_id(),
+                },
+                "right-clicked",
+            ),
+        ];
+        let plan = Plan {
+            target: self.target.clone(),
+            environment: Self::environment(),
+            steps: std::iter::once(saw("idle"))
+                .chain(
+                    steps
+                        .map(|(action, text)| (Step::Action { action }, text))
+                        .into_iter()
+                        .filter(|(step, _)| capabilities.missing(step.needs()).is_empty())
+                        .flat_map(|(step, text)| [step, saw(text)]),
+                )
+                .collect(),
+            allow_degraded: false,
+        };
+        let bundle = run_plan(backend, &plan, out).unwrap();
+        assert_eq!(bundle.warnings, Vec::<String>::new());
+    }
+
+    fn check(&self, backend: &dyn CaptureBackend) {
+        let out = support::out_dir(&format!("conformance-{}", backend.id()));
+        self.declares_what_it_does(backend, &out);
+        self.sees_the_pointer(backend, &out);
+        support::finish(&out);
+    }
+}
+
+#[test]
+fn chromium_over_cdp() {
+    let Some(backend) = jacana::CdpBackend::discover() else {
+        support::skip("cdp", "no Chromium-family browser");
+        return;
+    };
+    Fixture::page().check(&backend);
+}
+
+#[test]
+fn chromium_over_playwright() {
+    let Some(backend) = jacana::WebBackend::discover("chromium") else {
+        support::skip("playwright", "no Node.js or Playwright");
+        return;
+    };
+    Fixture::page().check(&backend);
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_x11() {
+    if support::has_desktop("x11", &["Xvfb"]) {
+        Fixture::gtk4().check(&jacana::LinuxX11Backend::default());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_wayland() {
+    if support::has_desktop("wayland", &["Xvfb", "cosmic-comp"]) {
+        Fixture::gtk4().check(&jacana::LinuxWaylandBackend::default());
+    }
+}
+
+/// The probe describes the backends that exist, so it may not promise anything else.
+#[test]
+fn the_probe_and_the_backends_agree() {
+    let mut backends: Vec<Box<dyn CaptureBackend>> = vec![
+        Box::new(jacana::CdpBackend::new("chromium")),
+        Box::new(jacana::AndroidAdbBackend::default()),
+    ];
+    #[cfg(unix)]
+    {
+        backends.push(Box::new(jacana::LinuxX11Backend::default()));
+        backends.push(Box::new(jacana::LinuxWaylandBackend::default()));
+    }
+    let reports = jacana::probe_environment();
+    for backend in backends {
+        let report = reports
+            .iter()
+            .find(|report| report.id == backend.id())
+            .unwrap_or_else(|| panic!("{} is not probed", backend.id()));
+        assert_eq!(
+            report.capabilities,
+            backend.capabilities(),
+            "{}",
+            backend.id()
+        );
+    }
+}
+
+#[cfg(unix)]
+mod android {
+    use super::*;
+    use jacana::AndroidAdbBackend;
+    use jacana::session::ErrorClass;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A PNG header that states 640 x 1280 pixels: 320 x 640 logical units at 320 dpi.
+    const SCREEN: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x02\x80\0\0\x05\0";
+    const TREE: &str = "<?xml version='1.0'?><hierarchy rotation=\"0\">\
+        <node index=\"0\" text=\"Go\" resource-id=\"org.example:id/go\" \
+        class=\"android.widget.Button\" package=\"org.example\" content-desc=\"\" \
+        checkable=\"false\" checked=\"false\" clickable=\"true\" enabled=\"true\" \
+        focusable=\"true\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" \
+        password=\"false\" selected=\"false\" bounds=\"[100,200][300,400]\" />\
+        </hierarchy>UI hierchary dumped to: /dev/tty";
+
+    /// A device that is a script; see `fixtures/fake_adb.sh`.
+    struct Device {
+        out: PathBuf,
+        backend: AndroidAdbBackend,
+    }
+
+    impl Device {
+        fn new(name: &str) -> Self {
+            let out = support::out_dir(&format!("conformance-android-{name}"));
+            fs::create_dir_all(&out).unwrap();
+            let adb = out.join("adb");
+            // Copied, not written: running a file this process has open for writing fails.
+            fs::copy(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_adb.sh"),
+                &adb,
+            )
+            .unwrap();
+            fs::set_permissions(&adb, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            fs::write(out.join("adb.png"), SCREEN).unwrap();
+            fs::write(out.join("adb.xml"), TREE).unwrap();
+            Self {
+                out,
+                backend: AndroidAdbBackend { adb, serial: None },
+            }
+        }
+
+        fn log(&self) -> String {
+            fs::read_to_string(self.out.join("adb.log")).unwrap()
+        }
+
+        fn plan(command: &str, steps: Vec<Step>) -> Plan {
+            let mut environment = Fixture::environment();
+            environment.warmup_ms = 0;
+            Plan {
+                target: Target {
+                    command: command.to_owned(),
+                    args: Vec::new(),
+                },
+                environment,
+                steps,
+                allow_degraded: false,
+            }
+        }
+    }
+
+    impl Drop for Device {
+        fn drop(&mut self) {
+            support::finish(&self.out);
+        }
+    }
+
+    #[test]
+    fn it_declares_what_it_does() {
+        let device = Device::new("declares");
+        let fixture = Fixture {
+            target: Target {
+                command: String::new(),
+                args: Vec::new(),
+            },
+            button: "Go",
+            field: "field",
+        };
+        fixture.declares_what_it_does(&device.backend, &device.out);
+    }
+
+    #[test]
+    fn coordinates_are_logical_before_and_after_the_tree_is_read() {
+        let device = Device::new("coordinates");
+        let click = || Step::Action {
+            action: UiAction::ClickAt { x: 100.0, y: 150.0 },
+        };
+        let mut plan = Device::plan(
+            "",
+            vec![
+                click(),
+                Step::Checkpoint {
+                    id: "tree".to_owned(),
+                    full_page: false,
+                },
+                click(),
+            ],
+        );
+        plan.environment.ui_tree = UiTreeMode::Full;
+        let bundle = run_plan(&device.backend, &plan, &device.out).unwrap();
+        assert_eq!(device.log().matches("shell input tap 200 300").count(), 2);
+        let effective = bundle.effective_environment.unwrap();
+        assert_eq!(effective.viewport, [320, 640]);
+        assert!((effective.scale - 2.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_target_is_launched_and_stopped_even_after_a_failed_step() {
+        let device = Device::new("launch");
+        let missing = Step::Action {
+            action: UiAction::Click {
+                target_id: "missing".to_owned(),
+            },
+        };
+        let plan = Device::plan("org.example", vec![Step::StartRecording, missing]);
+        let error = run_plan(&device.backend, &plan, &device.out).unwrap_err();
+        assert_eq!(error.class, ErrorClass::Target);
+        let log = device.log();
+        let at = |command: &str| {
+            log.find(command)
+                .unwrap_or_else(|| panic!("no `{command}` in {log}"))
+        };
+        assert!(at("shell monkey -p org.example ") < at("shell am force-stop org.example"));
+        assert!(at("shell pkill -2 screenrecord") < at("shell rm -f"));
+    }
+
+    #[test]
+    fn a_session_that_is_only_dropped_cleans_the_device_too() {
+        let device = Device::new("dropped");
+        let plan = Device::plan("org.example/.Main", Vec::new());
+        let mut session = device
+            .backend
+            .start(&plan.target, &plan.environment, &device.out)
+            .unwrap();
+        session.start_recording().unwrap();
+        drop(session);
+        let log = device.log();
+        assert!(log.contains("shell am start -W -n org.example/.Main"));
+        assert!(log.contains("shell pkill -2 screenrecord"));
+        assert!(log.contains("shell am force-stop org.example"));
+    }
+
+    #[test]
+    fn an_app_that_is_not_installed_is_a_target_error() {
+        let device = Device::new("missing");
+        let plan = Device::plan("org.missing", Vec::new());
+        let error = run_plan(&device.backend, &plan, &device.out).unwrap_err();
+        assert_eq!(error.class, ErrorClass::Target);
+        assert!(error.message.contains("No activities found"), "{error}");
+    }
+}

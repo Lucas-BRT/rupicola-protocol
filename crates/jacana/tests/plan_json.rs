@@ -42,11 +42,11 @@ fn expanded_actions_parse_from_json_and_map_capabilities() {
 
     let plan: Plan = serde_json::from_str(EXPANDED_PLAN).unwrap();
     assert_eq!(plan.steps.len(), 5);
-    assert!(plan.steps[0].needs().contains(Capability::Actions));
-    assert!(plan.steps[1].needs().contains(Capability::Actions));
+    assert!(plan.steps[0].needs().contains(Capability::Widgets));
+    assert!(plan.steps[1].needs().contains(Capability::Widgets));
     assert!(plan.steps[2].needs().contains(Capability::Pointer));
     assert!(plan.steps[3].needs().contains(Capability::Pointer));
-    assert!(plan.steps[4].needs().contains(Capability::Pointer));
+    assert!(plan.steps[4].needs().contains(Capability::Touch));
 }
 
 #[test]

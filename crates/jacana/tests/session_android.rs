@@ -76,6 +76,7 @@ fn every_node(node: &WidgetNode, visit: &mut dyn FnMut(&WidgetNode)) {
 #[test]
 fn the_screen_comes_with_a_tree_that_lines_up_with_its_screenshot() {
     if !device_attached() {
+        support::skip("android", "no device attached");
         return;
     }
     let _device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -111,6 +112,7 @@ fn the_screen_comes_with_a_tree_that_lines_up_with_its_screenshot() {
 #[test]
 fn the_plan_decides_whether_the_device_is_asked_at_all() {
     if !device_attached() {
+        support::skip("android", "no device attached");
         return;
     }
     let _device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -122,6 +124,7 @@ fn the_plan_decides_whether_the_device_is_asked_at_all() {
 #[test]
 fn android_reports_effective_env_screen_space_and_som_overlay() {
     if !device_attached() {
+        support::skip("android", "no device attached");
         return;
     }
     let _device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);

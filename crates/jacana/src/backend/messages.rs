@@ -7,4 +7,3 @@ pub(crate) const NO_FFMPEG: &str =
 pub(crate) const NO_FRAMES: &str = "the recording has no frames";
 pub(crate) const DRIVER_NO_PIPES: &str = "the driver has no pipes";
 pub(crate) const DRIVER_EXITED: &str = "the driver exited unexpectedly";
-pub(crate) const NO_UI_TREE_WAIT: &str = "this backend has no UI tree to wait on";

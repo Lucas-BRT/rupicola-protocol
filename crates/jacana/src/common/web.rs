@@ -64,20 +64,27 @@ impl WebBackend {
     }
 }
 
+impl WebBackend {
+    /// What a session can do.
+    pub(crate) const CAPABILITIES: Capabilities = Capabilities::of(&[
+        Capability::Actions,
+        Capability::Waits,
+        Capability::UiTree,
+        Capability::Marks,
+        Capability::ColorScheme,
+        Capability::Scale,
+        Capability::FullPage,
+    ])
+    .with_clips();
+}
+
 impl CaptureBackend for WebBackend {
     fn id(&self) -> &'static str {
         "web-playwright"
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::of(&[
-            Capability::Actions,
-            Capability::UiTree,
-            Capability::ColorScheme,
-            Capability::Scale,
-            Capability::FullPage,
-        ])
-        .with_clips()
+        Self::CAPABILITIES
     }
 
     fn start(

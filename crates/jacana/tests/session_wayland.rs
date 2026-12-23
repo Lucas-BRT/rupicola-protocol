@@ -2,12 +2,14 @@
 
 #![cfg(unix)]
 
+mod support;
+
 use jacana::{
     session::{Environment, Plan, Step, Target, WaitCondition},
     {LinuxWaylandBackend, run_plan},
 };
 use jacana_protocol::UiAction;
-use std::{fs, process::Command};
+use std::fs;
 
 const VIEWPORT: [u32; 2] = [800, 600];
 /// Where the example editor's "File" menu sits at this viewport.
@@ -19,26 +21,17 @@ const MENU_MS: u64 = 800;
 /// A blank frame compresses to almost nothing; a drawn window does not.
 const MIN_FRAME_BYTES: u64 = 20_000;
 
-fn available(tool: &str) -> bool {
-    Command::new("which")
-        .arg(tool)
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
 #[test]
 fn a_cosmic_app_is_captured_before_and_after_a_click() {
-    if [
+    let tools = [
         "Xvfb",
         "ffmpeg",
         "python3",
         "dbus-daemon",
         "cosmic-comp",
         "cosmic-edit",
-    ]
-    .into_iter()
-    .any(|tool| !available(tool))
-    {
+    ];
+    if !support::has_tools("wayland", &tools) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-wayland");
@@ -102,7 +95,7 @@ fn a_cosmic_app_is_captured_before_and_after_a_click() {
 
 #[test]
 fn a_missing_compositor_is_an_environment_error() {
-    if !available("Xvfb") {
+    if !support::has_tools("wayland", &["Xvfb"]) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-wayland-missing");

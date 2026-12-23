@@ -1,6 +1,8 @@
 //! Annotating a session's screenshot and clip, and the Android session, which needs no
 //! device to report that it has none.
 
+mod support;
+
 use jacana::session::{Environment, ErrorClass, Plan, Step, Target, WaitCondition};
 use jacana::{
     AndroidAdbBackend, CaptureBackend, annotate_png, annotate_som_png, annotate_video, run_plan,
@@ -27,13 +29,7 @@ const TARGET_SECONDS: &str = "30";
 #[allow(clippy::too_many_lines)]
 fn annotates_a_session_screenshot_and_clip() {
     use jacana::LinuxX11Backend;
-    let available = |tool: &str| {
-        std::process::Command::new("which")
-            .arg(tool)
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    if !available("Xvfb") || !available("ffmpeg") {
+    if !support::has_tools("x11", &["Xvfb", "ffmpeg"]) {
         return;
     }
     let out_dir = std::env::temp_dir().join("jacana-annotate-session");

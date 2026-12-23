@@ -1,21 +1,45 @@
 //! The session on a virtual X display, shared by the X11 and Wayland backends.
 
 use crate::backend::artifacts::Artifacts;
-use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
+use crate::backend::linux_atspi::{
+    ATSPI_BUS_POLL_MS, ATSPI_BUS_POLLS, ATSPI_BUS_SETTLE_MS, ATSPI_SOCKET_NAME, AtspiBus, AtspiTree,
+};
 use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
+use crate::backend::tree_query;
 use crate::backend::xvfb::{
     BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
     Screen, XVFB_POLL_MS, XVFB_POLLS,
 };
 use crate::common::runtime::{Child, Runtime};
-use crate::common::traits::CaptureSession;
+use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
-    CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment, WaitCondition,
+    Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, DEFAULT_SCALE,
+    EffectiveEnvironment, Environment, ErrorClass, UiTreeMode, WaitCondition,
 };
 use jacana_protocol::{UiAction, UiSnapshot};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Instant;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// What a session can do when the target's window has its place decided by a compositor: the
+/// tree is relative to the window, so where a widget is on screen is not known.
+pub(crate) const COMPOSITED: Capabilities = Capabilities::of(&[
+    Capability::Pointer,
+    Capability::Waits,
+    Capability::UiTree,
+    Capability::Video,
+]);
+/// What a session can do when the target draws straight on the display. No window manager runs
+/// there, so its window is at the origin.
+pub(crate) const DIRECT: Capabilities = COMPOSITED
+    .with(Capability::Widgets)
+    .with(Capability::Hover)
+    .with(Capability::Marks);
+/// Longest a wait condition may take when the environment sets no limit, in milliseconds.
+const WAIT_TIMEOUT_MS: u64 = 10_000;
+/// Milliseconds between two looks at the tree while waiting.
+const WAIT_POLL_MS: u64 = 100;
 
 /// A running Xvfb display with the session's processes on it.
 pub(crate) struct XvfbSession {
@@ -26,27 +50,34 @@ pub(crate) struct XvfbSession {
     recording: Option<Child>,
     pointer: [i32; 2],
     scratch: Option<PathBuf>,
-    effective_environment: Option<EffectiveEnvironment>,
+    effective_environment: EffectiveEnvironment,
+    capabilities: Capabilities,
+    /// The private accessibility bus, when this system can run one.
     atspi_address: Option<String>,
-    atspi_viewport: [u32; 2],
-    atspi_scale: f64,
+    /// Whether the plan wants the tree with each screenshot.
+    tree: bool,
+    timeout_ms: u64,
 }
 
 impl XvfbSession {
-    /// Starts Xvfb as display `display_num`, or as the first free one, sized to `viewport`;
-    /// files go under `out`.
+    /// Starts Xvfb as display `display_num`, or as the first free one, sized to the
+    /// environment's viewport; files go under `out`. `backend` and `renderer` are what the
+    /// session reports to run on.
     ///
     /// # Errors
     ///
     /// An environment error when the output directory or Xvfb cannot be set up, or when the
     /// display is already in use.
     pub(crate) fn open(
+        backend: &dyn CaptureBackend,
+        renderer: &str,
         display_num: Option<u16>,
-        viewport: [u32; 2],
+        environment: &Environment,
         out: &Path,
     ) -> Result<Self, CaptureError> {
         Runtime::create_dir_all(out)
             .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+        let viewport = environment.viewport;
         let (xvfb, display) = Self::start_server(display_num, viewport)?;
         let screen = Screen::new(display, viewport);
         Ok(Self {
@@ -56,10 +87,19 @@ impl XvfbSession {
             processes: vec![xvfb],
             recording: None,
             scratch: None,
-            effective_environment: None,
+            effective_environment: EffectiveEnvironment {
+                backend: backend.id().to_owned(),
+                renderer: Some(renderer.to_owned()),
+                renderer_version: None,
+                platform: std::env::consts::OS.to_owned(),
+                viewport,
+                // The virtual screen has no scale to set.
+                scale: DEFAULT_SCALE,
+            },
+            capabilities: backend.capabilities(),
             atspi_address: None,
-            atspi_viewport: viewport,
-            atspi_scale: 1.0,
+            tree: environment.ui_tree != UiTreeMode::Off || environment.som,
+            timeout_ms: environment.timeout_ms.unwrap_or(WAIT_TIMEOUT_MS),
         })
     }
 
@@ -123,19 +163,32 @@ impl XvfbSession {
         self.processes.push(child);
     }
 
-    /// Records the effective runtime environment reported by this session.
-    pub(crate) fn set_effective_environment(&mut self, env: EffectiveEnvironment) {
-        self.effective_environment = Some(env);
-    }
-
-    /// Starts an isolated AT-SPI D-Bus daemon and registry in the session's scratch
-    /// directory, returning the `AT_SPI_BUS_ADDRESS` to pass to the target app.
+    /// Starts an accessibility bus of the session's own and aims `app` at it, so that the
+    /// session can act on widgets by name and read the tree.
+    ///
+    /// A session whose plan wants no tree goes on without the bus when the system cannot run
+    /// one; only acting on a widget by name fails then.
     ///
     /// # Errors
     ///
-    /// An environment error when `dbus-daemon`, `accessibility.conf`, or
-    /// `at-spi2-registryd` cannot be started.
-    pub(crate) fn start_atspi(&mut self, scale: f64) -> Result<String, CaptureError> {
+    /// An environment error when the plan wants the tree and `dbus-daemon`,
+    /// `accessibility.conf` or `at-spi2-registryd` cannot be started.
+    pub(crate) fn offer_tree(&mut self, app: &mut Command) -> Result<(), CaptureError> {
+        match self.start_atspi() {
+            Ok(address) => {
+                app.env("AT_SPI_BUS_ADDRESS", &address)
+                    .env("GTK_A11Y", "atspi");
+                self.atspi_address = Some(address);
+                Ok(())
+            }
+            Err(error) if self.tree => Err(error),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Starts an isolated AT-SPI D-Bus daemon and registry in the session's scratch
+    /// directory, returning the bus address.
+    fn start_atspi(&mut self) -> Result<String, CaptureError> {
         let config = AtspiBus::config_path().ok_or_else(|| {
             CaptureError::environment("AT-SPI accessibility.conf not found on this system")
         })?;
@@ -144,17 +197,72 @@ impl XvfbSession {
         })?;
         let scratch = self.scratch()?;
         let address = AtspiBus::address(&scratch);
-        let daemon = Runtime::spawn(AtspiBus::daemon(config, &address))
+        let mut daemon = Runtime::spawn(AtspiBus::daemon(config, &address))
             .map_err(|e| CaptureError::environment(format!("spawn AT-SPI dbus-daemon: {e}")))?;
+        Self::wait_for_bus(&mut daemon, &scratch.join(ATSPI_SOCKET_NAME))?;
         self.adopt(daemon);
-        Runtime::sleep(ATSPI_BUS_SETTLE_MS);
         let registry = Runtime::spawn(AtspiBus::registryd(registryd, &address))
             .map_err(|e| CaptureError::environment(format!("spawn at-spi2-registryd: {e}")))?;
         self.adopt(registry);
         Runtime::sleep(ATSPI_BUS_SETTLE_MS);
-        self.atspi_address = Some(address.clone());
-        self.atspi_scale = scale;
         Ok(address)
+    }
+
+    fn wait_for_bus(daemon: &mut Child, socket: &Path) -> Result<(), CaptureError> {
+        for _ in 0..ATSPI_BUS_POLLS {
+            if UnixStream::connect(socket).is_ok() {
+                return Ok(());
+            }
+            if daemon.has_exited() {
+                break;
+            }
+            Runtime::sleep(ATSPI_BUS_POLL_MS);
+        }
+        Err(CaptureError::environment(
+            "the AT-SPI dbus-daemon did not open its socket",
+        ))
+    }
+
+    /// The tree of what the target shows now.
+    fn read_tree(&self) -> Result<UiSnapshot, CaptureError> {
+        let address = self.atspi_address.as_ref().ok_or_else(|| {
+            CaptureError::environment(
+                "acting on widgets by name needs dbus-daemon and at-spi2-core on this system",
+            )
+        })?;
+        let environment = &self.effective_environment;
+        let dump = Runtime::output(AtspiBus::snapshot(
+            address,
+            environment.viewport,
+            environment.scale,
+        ))
+        .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
+        if !dump.status.success() {
+            return Err(CaptureError::target(format!(
+                "AT-SPI snapshot failed ({}): {}",
+                dump.status,
+                String::from_utf8_lossy(&dump.stderr).trim()
+            )));
+        }
+        let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout)
+            .map_err(|e| CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}")))?;
+        Ok(AtspiTree::finish(parsed))
+    }
+
+    /// Presses `button` `repeats` times in the middle of the widget `target_id` names.
+    fn pointer_on(
+        &mut self,
+        target_id: &str,
+        button: u8,
+        repeats: u32,
+    ) -> Result<(), CaptureError> {
+        if !self.capabilities.contains(Capability::Widgets) {
+            return Err(CaptureError::environment(
+                "this backend does not know where on screen a widget is: use click-at",
+            ));
+        }
+        let at = tree_query::center(&self.read_tree()?, target_id)?;
+        self.pointer_input(at, button, repeats)
     }
 
     /// A private scratch directory (mode 0700), removed when the session ends.
@@ -210,41 +318,6 @@ impl XvfbSession {
         Ok(())
     }
 
-    fn resolve_atspi_center(&self, target_id: &str) -> Result<Option<[i32; 2]>, CaptureError> {
-        let Some(ref address) = self.atspi_address else {
-            return Ok(None);
-        };
-        let dump = Runtime::output(AtspiBus::snapshot(
-            address,
-            self.atspi_viewport,
-            self.atspi_scale,
-        ))
-        .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
-        if !dump.status.success() {
-            return Err(CaptureError::target(format!(
-                "AT-SPI snapshot failed ({}): {}",
-                dump.status,
-                String::from_utf8_lossy(&dump.stderr).trim()
-            )));
-        }
-        let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout)
-            .map_err(|e| CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}")))?;
-        let tree = AtspiTree::finish(parsed);
-        let node = tree
-            .find_by_id(target_id)
-            .or_else(|| tree.find_by_label(target_id))
-            .ok_or_else(|| {
-                CaptureError::target(format!("target '{target_id}' not found in AT-SPI tree"))
-            })?;
-        let [x, y, w, h] = node
-            .bounds
-            .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
-        Ok(Some([
-            i32::try_from(x + w / 2).unwrap_or(0),
-            i32::try_from(y + h / 2).unwrap_or(0),
-        ]))
-    }
-
     /// Stops everything the session started, the last started first.
     fn shutdown(&mut self) {
         if let Some(mut recording) = self.recording.take() {
@@ -277,26 +350,14 @@ impl Drop for XvfbSession {
 impl CaptureSession for XvfbSession {
     fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
         match action {
-            UiAction::Click { target_id } => {
-                if let Some(at) = self.resolve_atspi_center(target_id)? {
-                    return self.pointer_input(at, BUTTON_LEFT, 1);
-                }
-            }
+            UiAction::Click { target_id } => return self.pointer_on(target_id, BUTTON_LEFT, 1),
             UiAction::DoubleClick { target_id } => {
-                if let Some(at) = self.resolve_atspi_center(target_id)? {
-                    return self.pointer_input(at, BUTTON_LEFT, 2);
-                }
+                return self.pointer_on(target_id, BUTTON_LEFT, 2);
             }
             UiAction::RightClick { target_id } => {
-                if let Some(at) = self.resolve_atspi_center(target_id)? {
-                    return self.pointer_input(at, BUTTON_RIGHT, 1);
-                }
+                return self.pointer_on(target_id, BUTTON_RIGHT, 1);
             }
-            UiAction::Hover { target_id } => {
-                if let Some(at) = self.resolve_atspi_center(target_id)? {
-                    return self.pointer_input(at, 0, 0);
-                }
-            }
+            UiAction::Hover { target_id } => return self.pointer_on(target_id, 0, 0),
             _ => {}
         }
         for step in Screen::moves(action, self.pointer)? {
@@ -316,8 +377,27 @@ impl CaptureSession for XvfbSession {
     }
 
     fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
-        Runtime::sleep(Screen::wait_ms(condition)?);
-        Ok(())
+        if let WaitCondition::Delay { ms } = condition {
+            Runtime::sleep(*ms);
+            return Ok(());
+        }
+        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
+        loop {
+            // The target may have no window yet, so a tree that cannot be read is not the end.
+            let failure = match self.read_tree() {
+                Ok(tree) if tree_query::meets(&tree, condition) => return Ok(()),
+                Ok(_) => String::new(),
+                Err(error) if error.class == ErrorClass::Environment => return Err(error),
+                Err(error) => format!(" ({})", error.message),
+            };
+            if Instant::now() >= deadline {
+                return Err(CaptureError::target(format!(
+                    "timed out after {} ms waiting for {condition}{failure}",
+                    self.timeout_ms
+                )));
+            }
+            Runtime::sleep(WAIT_POLL_MS);
+        }
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
@@ -337,30 +417,15 @@ impl CaptureSession for XvfbSession {
         let shot_done = Instant::now();
         let screenshot_ms =
             u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
-        let (snapshot, tree_ms, tree_skew_ms) = if let Some(ref address) = self.atspi_address {
+        let (snapshot, tree_ms, tree_skew_ms) = if self.tree {
             let tree_start = Instant::now();
-            let dump = Runtime::output(AtspiBus::snapshot(
-                address,
-                self.atspi_viewport,
-                self.atspi_scale,
-            ))
-            .map_err(|e| CaptureError::environment(format!("run AT-SPI snapshot: {e}")))?;
-            if !dump.status.success() {
-                return Err(CaptureError::target(format!(
-                    "AT-SPI snapshot failed ({}): {}",
-                    dump.status,
-                    String::from_utf8_lossy(&dump.stderr).trim()
-                )));
-            }
-            let parsed: UiSnapshot = serde_json::from_slice(&dump.stdout).map_err(|e| {
-                CaptureError::target(format!("malformed AT-SPI snapshot JSON: {e}"))
-            })?;
+            let snapshot = self.read_tree()?;
             let tree_done = Instant::now();
             let elapsed =
                 u64::try_from(tree_done.duration_since(tree_start).as_millis()).unwrap_or(u64::MAX);
             let skew =
                 u64::try_from(tree_done.duration_since(shot_done).as_millis()).unwrap_or(u64::MAX);
-            (Some(AtspiTree::finish(parsed)), Some(elapsed), Some(skew))
+            (Some(snapshot), Some(elapsed), Some(skew))
         } else {
             (None, None, None)
         };
@@ -426,7 +491,7 @@ impl CaptureSession for XvfbSession {
     }
 
     fn effective_environment(&self) -> Option<EffectiveEnvironment> {
-        self.effective_environment.clone()
+        Some(self.effective_environment.clone())
     }
 
     fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {

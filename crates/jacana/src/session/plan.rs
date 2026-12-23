@@ -40,26 +40,49 @@ impl Step {
     #[must_use]
     pub const fn needs(&self) -> Capabilities {
         match self {
-            Self::Action {
-                action:
-                    UiAction::ClickAt { .. }
-                    | UiAction::Drag { .. }
-                    | UiAction::Swipe { .. }
-                    | UiAction::Pinch { .. }
-                    | UiAction::Scroll {
-                        target_id: None, ..
-                    }
-                    | UiAction::WaitMs { .. },
-            } => Capabilities::of(&[Capability::Pointer]),
-            Self::Action { .. } => Capabilities::of(&[Capability::Actions]),
+            Self::Action { action } => action_needs(action),
             Self::StartRecording | Self::StopRecording { .. } => {
                 Capabilities::of(&[Capability::Video])
             }
             Self::Checkpoint {
                 full_page: true, ..
             } => Capabilities::of(&[Capability::FullPage]),
-            Self::Wait { .. } | Self::Checkpoint { .. } => Capabilities::of(&[]),
+            Self::Wait {
+                condition: WaitCondition::Visible { .. } | WaitCondition::Text { .. },
+            } => Capabilities::of(&[Capability::Waits]),
+            Self::Wait {
+                condition: WaitCondition::Delay { .. },
+            }
+            | Self::Checkpoint { .. } => Capabilities::of(&[]),
         }
+    }
+}
+
+/// What `action` needs. Lists every action, so a new one has to be classified here.
+const fn action_needs(action: &UiAction) -> Capabilities {
+    match action {
+        UiAction::WaitMs { .. } => Capabilities::of(&[]),
+        UiAction::ClickAt { .. }
+        | UiAction::Drag { .. }
+        | UiAction::Swipe { .. }
+        | UiAction::Scroll {
+            target_id: None, ..
+        } => Capabilities::of(&[Capability::Pointer]),
+        UiAction::Click { .. } | UiAction::DoubleClick { .. } | UiAction::RightClick { .. } => {
+            Capabilities::of(&[Capability::Widgets])
+        }
+        UiAction::Hover { .. } => Capabilities::of(&[Capability::Hover]),
+        UiAction::PressKey { .. } => Capabilities::of(&[Capability::Keyboard]),
+        UiAction::TypeText { target_id, .. } if target_id.is_empty() => {
+            Capabilities::of(&[Capability::Keyboard])
+        }
+        UiAction::Pinch { .. } => Capabilities::of(&[Capability::Touch]),
+        UiAction::TypeText { .. }
+        | UiAction::Focus { .. }
+        | UiAction::Scroll { .. }
+        | UiAction::ScrollIntoView { .. }
+        | UiAction::ScrollTo { .. }
+        | UiAction::ScrollToEnd { .. } => Capabilities::of(&[Capability::Actions]),
     }
 }
 
@@ -90,10 +113,34 @@ impl Plan {
         if self.environment.ui_tree != UiTreeMode::Off || self.environment.som {
             needed = needed.with(Capability::UiTree);
         }
+        if self.environment.som {
+            needed = needed.with(Capability::Marks);
+        }
         for step in &self.steps {
             needed = needed.union(step.needs());
         }
         needed
+    }
+}
+
+impl Environment {
+    /// This environment without what a backend that lacks `missing` cannot give, so the session
+    /// neither tries it nor reports it as done.
+    pub(crate) fn without(&self, missing: &[Capability]) -> Self {
+        let mut environment = self.clone();
+        if missing.contains(&Capability::Scale) {
+            environment.scale = DEFAULT_SCALE;
+        }
+        if missing.contains(&Capability::ColorScheme) {
+            environment.color_scheme = None;
+        }
+        if missing.contains(&Capability::UiTree) {
+            environment.ui_tree = UiTreeMode::Off;
+        }
+        if missing.contains(&Capability::Marks) {
+            environment.som = false;
+        }
+        environment
     }
 }
 

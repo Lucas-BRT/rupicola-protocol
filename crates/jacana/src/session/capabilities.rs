@@ -4,13 +4,28 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Capability {
-    /// Performs every [`jacana_protocol::UiAction`], including those that name a widget.
+    /// Performs every [`jacana_protocol::UiAction`] but `pinch`. Includes [`Self::Pointer`],
+    /// [`Self::Widgets`], [`Self::Hover`] and [`Self::Keyboard`].
     Actions,
-    /// Performs the actions that only need screen coordinates: `click-at`, `scroll`
-    /// without a target, and `wait-ms`.
+    /// Performs the actions that only need screen coordinates: `click-at`, `drag`, `swipe` and
+    /// `scroll` without a target.
     Pointer,
+    /// Clicks, double-clicks and right-clicks a widget by name.
+    Widgets,
+    /// Hovers over a widget by name.
+    Hover,
+    /// Sends keys to whatever has the focus: `press-key`, and `type-text` with an empty
+    /// `target_id`.
+    Keyboard,
+    /// Performs gestures of more than one finger: `pinch`.
+    Touch,
+    /// Waits until a named widget or a text shows, not just for a fixed time.
+    Waits,
     /// Reports a UI tree with each screenshot.
     UiTree,
+    /// Knows where on the screenshot the widgets of the tree are, so it can number them there
+    /// (`som`).
+    Marks,
     /// Records walkthrough clips.
     Video,
     /// Honours the environment's color scheme.
@@ -22,7 +37,7 @@ pub enum Capability {
 }
 
 impl Capability {
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         1 << self as u8
     }
 
@@ -32,7 +47,13 @@ impl Capability {
         match self {
             Self::Actions => "actions",
             Self::Pointer => "pointer",
+            Self::Widgets => "widgets",
+            Self::Hover => "hover",
+            Self::Keyboard => "keyboard",
+            Self::Touch => "touch",
+            Self::Waits => "waits",
             Self::UiTree => "ui-tree",
+            Self::Marks => "marks",
             Self::Video => "video",
             Self::ColorScheme => "color-scheme",
             Self::Scale => "scale",
@@ -40,10 +61,16 @@ impl Capability {
         }
     }
 
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Actions,
         Self::Pointer,
+        Self::Widgets,
+        Self::Hover,
+        Self::Keyboard,
+        Self::Touch,
+        Self::Waits,
         Self::UiTree,
+        Self::Marks,
         Self::Video,
         Self::ColorScheme,
         Self::Scale,
@@ -53,7 +80,7 @@ impl Capability {
 
 /// What a backend can do, or what a plan needs; checked before anything starts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Capabilities(u8);
+pub struct Capabilities(u16);
 
 impl Capabilities {
     pub(super) const fn union(self, other: Self) -> Self {
@@ -96,10 +123,16 @@ impl Capabilities {
     /// The capabilities in `needed` that `self` lacks.
     #[must_use]
     pub fn missing(self, needed: Self) -> Vec<Capability> {
-        // Full actions include the coordinate-only ones.
         let has = |item: Capability| {
             self.contains(item)
-                || (item == Capability::Pointer && self.contains(Capability::Actions))
+                || (self.contains(Capability::Actions)
+                    && matches!(
+                        item,
+                        Capability::Pointer
+                            | Capability::Widgets
+                            | Capability::Hover
+                            | Capability::Keyboard
+                    ))
         };
         Capability::ALL
             .into_iter()

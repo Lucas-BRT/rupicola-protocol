@@ -31,6 +31,12 @@ impl GtkBroadwayBackend {
     }
 }
 
+impl GtkBroadwayBackend {
+    /// What a session can do.
+    pub(crate) const CAPABILITIES: Capabilities =
+        Capabilities::of(&[Capability::Pointer]).with_clips();
+}
+
 impl CaptureBackend for GtkBroadwayBackend {
     fn id(&self) -> &'static str {
         "linux-gtk4-broadway"
@@ -39,7 +45,7 @@ impl CaptureBackend for GtkBroadwayBackend {
     /// The page shows a canvas, so only what works on screen coordinates carries over
     /// from the web session.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::of(&[Capability::Pointer]).with_clips()
+        Self::CAPABILITIES
     }
 
     fn start(

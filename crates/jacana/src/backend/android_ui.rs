@@ -315,6 +315,11 @@ pub(crate) fn density_dpi(wm_density: &str) -> Option<u32> {
     after("Override density:").or_else(|| after("Physical density:"))
 }
 
+/// Pixels per logical unit at `density_dpi`.
+pub(crate) fn scale(density_dpi: u32) -> f64 {
+    Density(density_dpi).scale()
+}
+
 /// The width and height a PNG states in its header.
 pub(crate) fn png_size(png: &[u8]) -> Option<[u32; 2]> {
     if png.len() < PNG_HEADER_LEN || png[..PNG_SIGNATURE.len()] != PNG_SIGNATURE {

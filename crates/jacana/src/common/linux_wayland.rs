@@ -1,13 +1,13 @@
 //! The nested-Wayland backend as a session.
 
 use crate::backend::LinuxWaylandBackend;
-use crate::backend::linux_wayland::{COMPOSITOR_LOG, SCRATCH_DIRS, SOCKET_POLL_MS, SOCKET_POLLS};
+use crate::backend::linux_wayland::{
+    BUS_CONFIG, BUS_CONFIG_FILE, COMPOSITOR_LOG, SCRATCH_DIRS, SOCKET_POLL_MS, SOCKET_POLLS,
+};
 use crate::common::runtime::{Child, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
-use crate::common::xvfb::XvfbSession;
-use crate::session::{
-    Capabilities, Capability, CaptureError, EffectiveEnvironment, Environment, Target, UiTreeMode,
-};
+use crate::common::xvfb::{self, XvfbSession};
+use crate::session::{Capabilities, CaptureError, Environment, Target};
 use std::path::Path;
 
 impl LinuxWaylandBackend {
@@ -44,12 +44,7 @@ impl CaptureBackend for LinuxWaylandBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::of(&[
-            Capability::Video,
-            Capability::Pointer,
-            Capability::UiTree,
-            Capability::Actions,
-        ])
+        xvfb::COMPOSITED
     }
 
     /// Runs a nested compositor in its own window on a virtual X display, so the target
@@ -60,15 +55,8 @@ impl CaptureBackend for LinuxWaylandBackend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
-        let mut session = XvfbSession::open(self.display_num, environment.viewport, out)?;
-        session.set_effective_environment(EffectiveEnvironment {
-            backend: self.id().to_owned(),
-            renderer: Some(self.compositor.clone()),
-            renderer_version: None,
-            platform: std::env::consts::OS.to_owned(),
-            viewport: environment.viewport,
-            scale: environment.scale,
-        });
+        let mut session =
+            XvfbSession::open(self, &self.compositor, self.display_num, environment, out)?;
         let scratch = session.scratch()?;
         let runtime = scratch.join(SCRATCH_DIRS[0]);
         for dir in SCRATCH_DIRS {
@@ -77,19 +65,17 @@ impl CaptureBackend for LinuxWaylandBackend {
         }
         let _ = Runtime::set_private(&runtime);
         // Apps tolerate a missing bus, so only a bus that is there gets adopted.
-        if let Ok(bus) = Runtime::spawn(Self::bus(&runtime)) {
+        let config = scratch.join(BUS_CONFIG_FILE);
+        Runtime::write(&config, BUS_CONFIG.as_bytes())
+            .map_err(|e| CaptureError::environment(format!("write {}: {e}", config.display())))?;
+        if let Ok(bus) = Runtime::spawn(Self::bus(&config, &runtime)) {
             session.adopt(bus);
         }
         let compositor = Self::spawn_compositor(self, &session, &scratch)?;
         session.adopt(compositor);
         let socket = Self::wait_for_socket(&runtime, out)?;
         let mut app_cmd = Self::app(target, &scratch, &socket);
-        if environment.ui_tree != UiTreeMode::Off || environment.som {
-            let atspi_addr = session.start_atspi(environment.scale)?;
-            app_cmd
-                .env("AT_SPI_BUS_ADDRESS", &atspi_addr)
-                .env("GTK_A11Y", "atspi");
-        }
+        session.offer_tree(&mut app_cmd)?;
         let app = Runtime::spawn(app_cmd)
             .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;
         session.adopt(app);

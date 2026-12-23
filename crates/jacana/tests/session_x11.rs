@@ -2,12 +2,14 @@
 
 #![cfg(unix)]
 
+mod support;
+
 use jacana::{
     session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition},
     {LinuxX11Backend, run_plan},
 };
 use jacana_protocol::{CoordinateSpace, SnapshotSource, WidgetKind};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, process::Command};
 
 const VIEWPORT: [u32; 2] = [320, 240];
 const GTK4_VIEWPORT: [u32; 2] = [640, 480];
@@ -16,16 +18,9 @@ const CLIP_MS: u64 = 600;
 /// How long the placeholder target lives.
 const TARGET_SECONDS: &str = "30";
 
-fn available(tool: &str) -> bool {
-    Command::new("which")
-        .arg(tool)
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
 #[test]
 fn one_display_serves_two_checkpoints_and_a_clip() {
-    if !available("Xvfb") || !available("ffmpeg") {
+    if !support::has_tools("x11", &["Xvfb", "ffmpeg"]) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-x11");
@@ -67,7 +62,7 @@ fn one_display_serves_two_checkpoints_and_a_clip() {
 
 #[test]
 fn a_recording_stopped_at_once_still_yields_a_clip() {
-    if !available("Xvfb") || !available("ffmpeg") {
+    if !support::has_tools("x11", &["Xvfb", "ffmpeg"]) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-x11-short");
@@ -126,7 +121,7 @@ impl Drop for OtherServer {
 
 #[test]
 fn a_display_in_use_is_refused_instead_of_captured() {
-    if !available("Xvfb") {
+    if !support::has_tools("x11", &["Xvfb"]) {
         return;
     }
     let other = OtherServer::start();
@@ -153,7 +148,7 @@ fn a_display_in_use_is_refused_instead_of_captured() {
 
 #[test]
 fn a_missing_target_is_a_target_error_and_leaves_nothing_running() {
-    if !available("Xvfb") {
+    if !support::has_tools("x11", &["Xvfb"]) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-x11-missing");
@@ -193,12 +188,7 @@ fn an_unsafe_id_is_refused_before_anything_starts() {
 
 #[test]
 fn gtk4_app_emits_live_atspi_tree_and_som_overlay() {
-    let gtk4_bin = PathBuf::from("/tmp/jacana-gtk4-target/debug/gtk4-notes");
-    if !available("Xvfb")
-        || !available("ffmpeg")
-        || !available("dbus-daemon")
-        || !gtk4_bin.is_file()
-    {
+    if !support::has_desktop("x11", &["Xvfb", "ffmpeg"]) {
         return;
     }
     let out = std::env::temp_dir().join("jacana-session-x11-atspi");
@@ -208,8 +198,11 @@ fn gtk4_app_emits_live_atspi_tree_and_som_overlay() {
     environment.som = true;
     let plan = Plan {
         target: Target {
-            command: gtk4_bin.display().to_string(),
-            args: Vec::new(),
+            command: "/usr/bin/python3".to_owned(),
+            args: vec![format!(
+                "{}/tests/fixtures/gtk4_app.py",
+                env!("CARGO_MANIFEST_DIR")
+            )],
         },
         environment,
         steps: vec![Step::Checkpoint {

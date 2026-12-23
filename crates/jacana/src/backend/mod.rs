@@ -23,6 +23,7 @@ pub(crate) mod linux_wayland;
 pub(crate) mod linux_x11;
 pub(crate) mod messages;
 pub(crate) mod tool;
+pub(crate) mod tree_query;
 pub(crate) mod vision;
 pub(crate) mod web;
 pub(crate) mod web_driver;

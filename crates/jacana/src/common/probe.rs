@@ -1,13 +1,17 @@
 //! Host OS dependency and capability probing across all capture backends.
 
-use crate::backend::WebBackend;
+#[cfg(unix)]
+use crate::backend::GtkBroadwayBackend;
 use crate::backend::android_adb::ADB;
 use crate::backend::cdp::BROWSER_CANDIDATES;
 #[cfg(unix)]
 use crate::backend::gtk_broadway::BROADWAY_DAEMON;
 use crate::backend::tool::Tool;
+use crate::backend::{AndroidAdbBackend, CdpBackend, WebBackend};
 use crate::common::runtime::Runtime;
-use crate::session::{BackendKind, BackendReport, Capabilities, Capability};
+#[cfg(all(unix, feature = "ffmpeg"))]
+use crate::common::xvfb;
+use crate::session::{BackendKind, BackendReport};
 use std::path::PathBuf;
 
 const NODE_TOOL: &str = "node";
@@ -92,14 +96,7 @@ fn probe_playwright() -> (Option<PathBuf>, bool, BackendReport) {
         label: "Playwright (Web)".to_owned(),
         kind: BackendKind::Web,
         available,
-        capabilities: Capabilities::of(&[
-            Capability::Actions,
-            Capability::UiTree,
-            Capability::ColorScheme,
-            Capability::Scale,
-            Capability::FullPage,
-        ])
-        .with_clips(),
+        capabilities: WebBackend::CAPABILITIES,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: PLAYWRIGHT_GUIDANCE.to_owned(),
@@ -127,17 +124,7 @@ fn probe_cdp() -> BackendReport {
     } else {
         vec![CHROMIUM_DEP.to_owned()]
     };
-    let (id, capabilities) = (
-        "web-chromium-cdp",
-        Capabilities::of(&[
-            Capability::Actions,
-            Capability::UiTree,
-            Capability::ColorScheme,
-            Capability::Scale,
-            Capability::FullPage,
-        ])
-        .with_clips(),
-    );
+    let (id, capabilities) = ("web-chromium-cdp", CdpBackend::CAPABILITIES);
 
     BackendReport {
         id: id.to_owned(),
@@ -179,7 +166,7 @@ fn probe_x11() -> BackendReport {
         label: "Linux X11 (Xvfb + ffmpeg)".to_owned(),
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
-        capabilities: Capabilities::of(&[Capability::Video, Capability::Pointer]),
+        capabilities: xvfb::DIRECT,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: X11_GUIDANCE.to_owned(),
@@ -217,7 +204,7 @@ fn probe_wayland() -> BackendReport {
         label: "Linux Wayland (Nested Compositor)".to_owned(),
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
-        capabilities: Capabilities::of(&[Capability::Video, Capability::Pointer]),
+        capabilities: xvfb::COMPOSITED,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: WAYLAND_GUIDANCE.to_owned(),
@@ -246,7 +233,7 @@ fn probe_broadway(node_found: Option<PathBuf>, playwright_module_found: bool) ->
         label: "GTK4 Broadway (Linux)".to_owned(),
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
-        capabilities: Capabilities::of(&[Capability::Pointer]).with_clips(),
+        capabilities: GtkBroadwayBackend::CAPABILITIES,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: BROADWAY_GUIDANCE.to_owned(),
@@ -266,7 +253,7 @@ fn probe_android() -> BackendReport {
         label: "Android (ADB)".to_owned(),
         kind: BackendKind::Mobile,
         available: missing.is_empty(),
-        capabilities: Capabilities::of(&[Capability::Video, Capability::UiTree]),
+        capabilities: AndroidAdbBackend::CAPABILITIES,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: ADB_GUIDANCE.to_owned(),
@@ -317,14 +304,7 @@ fn probe_web_engine(
         label: label.to_owned(),
         kind: BackendKind::Web,
         available,
-        capabilities: Capabilities::of(&[
-            Capability::Actions,
-            Capability::UiTree,
-            Capability::ColorScheme,
-            Capability::Scale,
-            Capability::FullPage,
-        ])
-        .with_clips(),
+        capabilities: WebBackend::CAPABILITIES,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: guidance.to_owned(),

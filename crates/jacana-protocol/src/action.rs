@@ -17,6 +17,8 @@ pub enum UiAction {
     Focus {
         target_id: String,
     },
+    /// Types `text` into the widget identified by `target_id`, replacing what it holds, or, when
+    /// that is empty, into whatever has the focus.
     TypeText {
         target_id: String,
         text: String,

@@ -23,7 +23,7 @@ pub use plan::{Bundle, Plan, Preflight, Step};
 pub use probe::{BackendKind, BackendReport};
 
 /// Pixel ratio used when a plan does not set one.
-const DEFAULT_SCALE: f64 = 1.0;
+pub(crate) const DEFAULT_SCALE: f64 = 1.0;
 /// Milliseconds a target gets to settle after launch unless the plan says otherwise.
 const DEFAULT_WARMUP_MS: u64 = 1200;
 
@@ -203,6 +203,16 @@ pub enum WaitCondition {
     Visible { target_id: String },
     /// Some text is on screen.
     Text { text: String },
+}
+
+impl std::fmt::Display for WaitCondition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Delay { ms } => write!(f, "{ms} ms"),
+            Self::Visible { target_id } => write!(f, "'{target_id}' to show"),
+            Self::Text { text } => write!(f, "the text '{text}'"),
+        }
+    }
 }
 
 /// Maximum acceptable skew in milliseconds between screenshot capture and UI tree

@@ -92,3 +92,54 @@ pub fn serve_example() -> (String, Arc<AtomicBool>) {
     });
     (url, stop)
 }
+
+/// Names the backends whose tests must run, separated by commas: a missing program fails them
+/// instead of skipping them.
+const REQUIRE_ENV: &str = "JACANA_REQUIRE_BACKENDS";
+
+/// Says that a test of `backend` does not run because of `why`.
+///
+/// # Panics
+///
+/// When `JACANA_REQUIRE_BACKENDS` lists `backend`.
+pub fn skip(backend: &str, why: &str) {
+    let required = std::env::var(REQUIRE_ENV).unwrap_or_default();
+    assert!(
+        !required.split(',').any(|name| name.trim() == backend),
+        "{why}, and {REQUIRE_ENV} lists {backend}"
+    );
+    eprintln!("SKIPPED ({backend}): {why}");
+}
+
+/// Whether `tool` is on `PATH`.
+pub fn available(tool: &str) -> bool {
+    std::process::Command::new("which")
+        .arg(tool)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Whether every one of `tools` is on `PATH`; says what is missing otherwise.
+pub fn has_tools(backend: &str, tools: &[&str]) -> bool {
+    let missing: Vec<_> = tools.iter().filter(|tool| !available(tool)).collect();
+    if missing.is_empty() {
+        return true;
+    }
+    skip(backend, &format!("missing {missing:?}"));
+    false
+}
+
+/// Whether a GTK 4 application written in Python can run here and show its tree.
+pub fn has_desktop(backend: &str, tools: &[&str]) -> bool {
+    if !has_tools(backend, tools) || !has_tools(backend, &["dbus-daemon", "python3"]) {
+        return false;
+    }
+    let ready = std::process::Command::new("/usr/bin/python3")
+        .args(["-c", "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Atspi', '2.0'); from gi.repository import Gtk, Atspi"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !ready {
+        skip(backend, "missing GTK 4 or AT-SPI for Python");
+    }
+    ready
+}

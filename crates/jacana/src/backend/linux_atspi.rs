@@ -11,7 +11,10 @@ use std::process::{Command, Stdio};
 pub(crate) const ATSPI_SNAPSHOT_PY: &str = include_str!("../atspi_snapshot.py");
 /// Socket filename created inside the session's private scratch directory.
 pub(crate) const ATSPI_SOCKET_NAME: &str = "atspi.sock";
-/// Milliseconds to wait for the private `dbus-daemon` and `at-spi2-registryd` to come up.
+/// Milliseconds between looks for the private `dbus-daemon`'s socket, and how many looks.
+pub(crate) const ATSPI_BUS_POLL_MS: u64 = 10;
+pub(crate) const ATSPI_BUS_POLLS: u32 = 300;
+/// Milliseconds `at-spi2-registryd` gets to take its name on the bus.
 pub(crate) const ATSPI_BUS_SETTLE_MS: u64 = 250;
 
 const DBUS_DAEMON: &str = "dbus-daemon";

@@ -43,9 +43,15 @@ pub fn run_plan_with_vision(
 ) -> Result<Bundle, CaptureError> {
     let mut capabilities = backend.capabilities();
     if vision.is_some() {
-        capabilities = capabilities.with(Capability::UiTree);
+        capabilities = capabilities
+            .with(Capability::UiTree)
+            .with(Capability::Marks);
     }
     let preflight = plan.preflight(backend.id(), capabilities)?;
+    let plan = &Plan {
+        environment: plan.environment.without(&preflight.missing),
+        ..plan.clone()
+    };
     let mut bundle = Bundle {
         warnings: preflight.warnings,
         ..Bundle::default()

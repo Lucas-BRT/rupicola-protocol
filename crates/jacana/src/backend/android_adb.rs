@@ -1,7 +1,10 @@
-use std::path::Path;
+use crate::session::{CaptureError, Target};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(crate) const ADB: &str = "adb";
+/// What an app started from the home screen answers to.
+const LAUNCHER_CATEGORY: &str = "android.intent.category.LAUNCHER";
 /// Where the device keeps a recording until it is pulled.
 const REMOTE_RECORDING: &str = "/sdcard/jacana-walkthrough.mp4";
 /// Longest clip `screenrecord` allows, in seconds.
@@ -22,17 +25,97 @@ const DUMP_TO_TERMINAL: &str = "/dev/tty";
 
 /// Mobile Android capture backend over `adb` (`screencap` + `screenrecord`).
 ///
-/// It captures whatever the device shows; the session's target is not launched.
-#[derive(Clone, Debug, Default)]
+/// The target's command is a package, such as `org.example.app`, or one of its activities,
+/// such as `org.example.app/.MainActivity`. The session launches it and stops it at the end. An
+/// empty command captures whatever the device shows.
+///
+/// Coordinates are logical (density-independent) units, like the bounds of the UI tree.
+#[derive(Clone, Debug)]
 pub struct AndroidAdbBackend {
+    /// The `adb` program.
+    pub adb: PathBuf,
     /// Optional device serial (`adb -s <serial>`).
     pub serial: Option<String>,
 }
 
+impl Default for AndroidAdbBackend {
+    fn default() -> Self {
+        Self {
+            adb: PathBuf::from(ADB),
+            serial: None,
+        }
+    }
+}
+
+/// The app a session launches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct App {
+    package: String,
+    activity: Option<String>,
+}
+
+impl App {
+    /// The app `target` names; none when its command is empty.
+    ///
+    /// # Errors
+    ///
+    /// A target error for a name Android would not accept. The name reaches a shell on the
+    /// device, so nothing else may pass.
+    pub(crate) fn of(target: &Target) -> Result<Option<Self>, CaptureError> {
+        if target.command.is_empty() {
+            return Ok(None);
+        }
+        let valid = |name: &str| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_'))
+        };
+        let (package, activity) = match target.command.split_once('/') {
+            Some((package, activity)) => (package, Some(activity)),
+            None => (target.command.as_str(), None),
+        };
+        if !valid(package) || !activity.is_none_or(valid) {
+            return Err(CaptureError::target(format!(
+                "'{}' is not an Android package or package/activity",
+                target.command
+            )));
+        }
+        if !target.args.is_empty() {
+            return Err(CaptureError::target("an Android app takes no arguments"));
+        }
+        Ok(Some(Self {
+            package: package.to_owned(),
+            activity: activity.map(str::to_owned),
+        }))
+    }
+}
+
 impl AndroidAdbBackend {
+    /// Starts `app` and brings it to the front; what went wrong comes on stdout or stderr.
+    pub(crate) fn launch(&self, app: &App) -> Command {
+        let mut command = self.adb();
+        if let Some(activity) = &app.activity {
+            let component = format!("{}/{activity}", app.package);
+            command.args(["shell", "am", "start", "-W", "-n", &component]);
+        } else {
+            command.args(["shell", "monkey", "-p", &app.package]);
+            command.args(["-c", LAUNCHER_CATEGORY, "1"]);
+        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+    }
+
+    /// Stops every process of `app`.
+    pub(crate) fn stop(&self, app: &App) -> Command {
+        let mut command = self.adb();
+        command.args(["shell", "am", "force-stop", &app.package]);
+        command
+    }
+
     /// `adb`, aimed at the configured device, with its output discarded.
     fn adb(&self) -> Command {
-        let mut command = Command::new(ADB);
+        let mut command = Command::new(&self.adb);
         if let Some(ref serial) = self.serial {
             command.args(["-s", serial]);
         }
@@ -146,6 +229,7 @@ mod tests {
     fn tap_and_swipe_commands_format_adb_input_arguments() {
         let backend = AndroidAdbBackend {
             serial: Some("emulator-5554".to_owned()),
+            ..AndroidAdbBackend::default()
         };
         let tap_args: Vec<_> = backend
             .tap(120, 340)
@@ -177,5 +261,34 @@ mod tests {
                 "300"
             ]
         );
+    }
+
+    #[test]
+    fn only_android_names_reach_the_device_shell() {
+        let app = |command: &str| {
+            App::of(&Target {
+                command: command.to_owned(),
+                args: Vec::new(),
+            })
+        };
+        assert_eq!(app("").unwrap(), None);
+        assert_eq!(
+            app("org.example.app/.Main_2").unwrap(),
+            Some(App {
+                package: "org.example.app".to_owned(),
+                activity: Some(".Main_2".to_owned()),
+            })
+        );
+        for refused in [
+            "a b",
+            "app;reboot",
+            "$(reboot)",
+            "app/",
+            "/x",
+            "a/b/c",
+            "-p",
+        ] {
+            assert!(app(refused).is_err(), "{refused}");
+        }
     }
 }

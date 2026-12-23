@@ -1,20 +1,48 @@
 //! The Android ADB backend as a session.
 
 use crate::backend::AndroidAdbBackend;
-use crate::backend::android_adb::{ADB, DUMP_ATTEMPTS, DUMP_RETRY_MS, RECORDING_FLUSH_MS};
-use crate::backend::android_ui::{AndroidDump, density_dpi, png_size};
+use crate::backend::android_adb::{ADB, App, DUMP_ATTEMPTS, DUMP_RETRY_MS, RECORDING_FLUSH_MS};
+use crate::backend::android_ui::{AndroidDump, density_dpi, png_size, scale};
 use crate::backend::artifacts::Artifacts;
-use crate::backend::messages::{NO_RECORDING, NO_UI_TREE_WAIT, RECORDING_RUNNING};
+use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
 use crate::backend::tool::Tool;
+use crate::backend::tree_query;
 use crate::common::runtime::{Child, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment,
-    Environment, Target, UiTreeMode, WaitCondition,
+    Environment, ErrorClass, Target, UiTreeMode, WaitCondition,
 };
 use jacana_protocol::{UiAction, UiSnapshot};
 use std::path::Path;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Longest a wait condition may take when the environment sets no limit, in milliseconds.
+const WAIT_TIMEOUT_MS: u64 = 10_000;
+/// Milliseconds between two looks at the tree while waiting.
+const WAIT_POLL_MS: u64 = 250;
+const SWIPE_MS: u64 = 250;
+const DOUBLE_TAP_GAP_MS: u64 = 80;
+/// Longer than Android's own long-press limit, 500 ms by default.
+const LONG_PRESS_MS: u64 = 800;
+/// Milliseconds one scrolling swipe takes: slow, so the list does not fly on afterwards.
+const SCROLL_SWIPE_MS: u64 = 600;
+/// Largest part of the screen one scrolling swipe crosses, away from the edges' own gestures.
+const SCROLL_REACH: f64 = 0.5;
+/// Most swipes one scroll takes.
+const SCROLL_SWIPES: u32 = 50;
+
+impl AndroidAdbBackend {
+    /// What a session on a device can do.
+    pub(crate) const CAPABILITIES: Capabilities = Capabilities::of(&[
+        Capability::Pointer,
+        Capability::Widgets,
+        Capability::Waits,
+        Capability::UiTree,
+        Capability::Marks,
+        Capability::Video,
+    ]);
+}
 
 impl CaptureBackend for AndroidAdbBackend {
     fn id(&self) -> &'static str {
@@ -22,21 +50,17 @@ impl CaptureBackend for AndroidAdbBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::of(&[
-            Capability::Video,
-            Capability::UiTree,
-            Capability::Pointer,
-            Capability::Actions,
-        ])
+        Self::CAPABILITIES
     }
 
     fn start(
         &self,
-        _target: &Target,
+        target: &Target,
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
-        Runtime::require(Tool(ADB))?;
+        let app = App::of(target)?;
+        Runtime::require(Tool(&self.adb.to_string_lossy()))?;
         let state = Runtime::output(self.get_state())
             .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?;
         if !state.status.success() {
@@ -47,12 +71,14 @@ impl CaptureBackend for AndroidAdbBackend {
         }
         Runtime::create_dir_all(out)
             .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
-        Ok(Box::new(AndroidSession {
+        let mut session = AndroidSession {
             backend: self.clone(),
             artifacts: Artifacts::new(out),
             recording: None,
+            app: None,
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
-            density: None,
+            density: 0,
+            timeout_ms: environment.timeout_ms.unwrap_or(WAIT_TIMEOUT_MS),
             effective_environment: EffectiveEnvironment {
                 backend: self.id().to_owned(),
                 renderer: Some("uiautomator".to_owned()),
@@ -61,7 +87,13 @@ impl CaptureBackend for AndroidAdbBackend {
                 viewport: environment.viewport,
                 scale: environment.scale,
             },
-        }))
+        };
+        if let Some(app) = app {
+            session.launch(app)?;
+            Runtime::sleep(environment.warmup_ms);
+        }
+        session.measure()?;
+        Ok(Box::new(session))
     }
 }
 
@@ -69,18 +101,84 @@ struct AndroidSession {
     backend: AndroidAdbBackend,
     artifacts: Artifacts,
     recording: Option<Child>,
+    /// The app this session launched, to be stopped with it.
+    app: Option<App>,
     /// Whether the plan wants the view hierarchy with each screenshot.
     tree: bool,
-    /// The screen's density, asked once.
-    density: Option<u32>,
+    /// The screen's density in dots per inch.
+    density: u32,
+    timeout_ms: u64,
     effective_environment: EffectiveEnvironment,
 }
 
 impl AndroidSession {
     fn unsupported() -> CaptureError {
         CaptureError::environment(
-            "this backend only supports wait-ms, click, double-click, click-at, drag, and swipe actions",
+            "the Android backend only does click, double-click, right-click (a long press), \
+             click-at, drag, swipe, scroll without a target and wait-ms",
         )
+    }
+
+    /// Starts `app`. The session stops it from here on, even when it did not start well.
+    fn launch(&mut self, app: App) -> Result<(), CaptureError> {
+        let output = Runtime::output(self.backend.launch(&app))
+            .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?;
+        self.app = Some(app);
+        // `am start` exits with success after an error on older devices, and says so in text.
+        let said = [output.stdout, output.stderr].map(|text| {
+            String::from_utf8_lossy(&text)
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("Error") || line.contains("No activities found"))
+                .map(str::to_owned)
+        });
+        match said.into_iter().flatten().next() {
+            Some(why) => Err(CaptureError::target(format!("launch the app: {why}"))),
+            None if output.status.success() => Ok(()),
+            None => Err(CaptureError::target(format!(
+                "launch the app: {ADB} exited with {}",
+                output.status
+            ))),
+        }
+    }
+
+    /// Asks the device for its density and size, which every coordinate depends on.
+    fn measure(&mut self) -> Result<(), CaptureError> {
+        let output = Runtime::output(self.backend.density())
+            .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?;
+        self.density = density_dpi(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| CaptureError::target("the device did not state its density"))?;
+        let png = self.screencap()?;
+        self.set_screen(Self::size_of(&png)?);
+        Ok(())
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a screen's size in logical units is positive and below its size in pixels"
+    )]
+    fn set_screen(&mut self, pixels: [u32; 2]) {
+        let scale = scale(self.density);
+        self.effective_environment.scale = scale;
+        self.effective_environment.viewport =
+            pixels.map(|length| (f64::from(length) / scale).round() as u32);
+    }
+
+    fn screencap(&self) -> Result<Vec<u8>, CaptureError> {
+        let output = Runtime::output(self.backend.screencap())
+            .map_err(|e| CaptureError::environment(format!("run {ADB} screencap: {e}")))?;
+        if !output.status.success() || output.stdout.is_empty() {
+            return Err(CaptureError::target(format!(
+                "adb screencap failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
+    }
+
+    fn size_of(png: &[u8]) -> Result<[u32; 2], CaptureError> {
+        png_size(png).ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))
     }
 
     fn tap_px(&self, x: i32, y: i32) -> Result<(), CaptureError> {
@@ -102,9 +200,15 @@ impl AndroidSession {
         to: [f64; 2],
         duration_ms: u64,
     ) -> Result<(), CaptureError> {
-        let from_px = [self.to_device_px(from[0]), self.to_device_px(from[1])];
-        let to_px = [self.to_device_px(to[0]), self.to_device_px(to[1])];
-        let cmd = self.backend.swipe(from_px, to_px, duration_ms);
+        self.swipe_px(
+            from.map(|length| self.to_device_px(length)),
+            to.map(|length| self.to_device_px(length)),
+            duration_ms,
+        )
+    }
+
+    fn swipe_px(&self, from: [i32; 2], to: [i32; 2], duration_ms: u64) -> Result<(), CaptureError> {
+        let cmd = self.backend.swipe(from, to, duration_ms);
         let status = Runtime::status(cmd)
             .map_err(|e| CaptureError::environment(format!("run {ADB} input swipe: {e}")))?;
         if status.success() {
@@ -116,27 +220,43 @@ impl AndroidSession {
         }
     }
 
+    /// Holds a finger on physical pixel `at` long enough for a long press.
+    fn long_press(&self, at: [i32; 2]) -> Result<(), CaptureError> {
+        self.swipe_px(at, at, LONG_PRESS_MS)
+    }
+
+    /// Scrolls by `dx` and `dy` logical units, swiping the other way as a finger would.
+    fn scroll(&self, dx: f64, dy: f64) -> Result<(), CaptureError> {
+        let [width, height] = self.effective_environment.viewport.map(f64::from);
+        let center = [width / 2.0, height / 2.0];
+        let reach = [width * SCROLL_REACH, height * SCROLL_REACH];
+        let mut left = [dx, dy];
+        for _ in 0..SCROLL_SWIPES {
+            let step = [0, 1].map(|axis: usize| left[axis].clamp(-reach[axis], reach[axis]));
+            if step
+                .iter()
+                .all(|length| self.to_device_px(length.abs()) == 0)
+            {
+                break;
+            }
+            self.swipe_logical(
+                [center[0] + step[0] / 2.0, center[1] + step[1] / 2.0],
+                [center[0] - step[0] / 2.0, center[1] - step[1] / 2.0],
+                SCROLL_SWIPE_MS,
+            )?;
+            left = [left[0] - step[0], left[1] - step[1]];
+        }
+        Ok(())
+    }
+
     fn resolve_target_center(&mut self, target_id: &str) -> Result<[i32; 2], CaptureError> {
-        let output = Runtime::output(self.backend.screencap())
-            .map_err(|e| CaptureError::environment(format!("run {ADB} screencap: {e}")))?;
-        let screen = png_size(&output.stdout)
-            .ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))?;
-        let tree = self.view_tree(screen)?;
-        let node = tree
-            .find_by_id(target_id)
-            .or_else(|| tree.find_by_label(target_id))
-            .ok_or_else(|| {
-                CaptureError::target(format!(
-                    "target '{target_id}' not found in Android UI Automator tree"
-                ))
-            })?;
-        let [x, y, w, h] = node
-            .bounds
-            .to_pixel_box_in_space(tree.coordinate_space, tree.effective_scale());
-        Ok([
-            i32::try_from(x + w / 2).unwrap_or(0),
-            i32::try_from(y + h / 2).unwrap_or(0),
-        ])
+        tree_query::center(&self.current_tree()?, target_id)
+    }
+
+    /// The view hierarchy of what the screen shows now.
+    fn current_tree(&mut self) -> Result<UiSnapshot, CaptureError> {
+        let screen = Self::size_of(&self.screencap()?)?;
+        self.view_tree(screen)
     }
 
     #[expect(
@@ -144,28 +264,12 @@ impl AndroidSession {
         reason = "clamped finite screen pixel coordinates"
     )]
     fn to_device_px(&self, logical: f64) -> i32 {
-        let scale = if self.effective_environment.scale.is_finite()
-            && self.effective_environment.scale > 0.0
-        {
-            self.effective_environment.scale
-        } else {
-            1.0
-        };
+        let scale = self.effective_environment.scale;
         (logical * scale).round().clamp(0.0, f64::from(i32::MAX)) as i32
     }
 
     /// The view hierarchy of what the screen shows, for a screenshot of `screen` pixels.
     fn view_tree(&mut self, screen: [u32; 2]) -> Result<UiSnapshot, CaptureError> {
-        let density = if let Some(density) = self.density {
-            density
-        } else {
-            let output = Runtime::output(self.backend.density())
-                .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?;
-            let density = density_dpi(&String::from_utf8_lossy(&output.stdout))
-                .ok_or_else(|| CaptureError::target("the device did not state its density"))?;
-            self.density = Some(density);
-            density
-        };
         let mut failure = String::new();
         for attempt in 0..DUMP_ATTEMPTS {
             if attempt > 0 {
@@ -178,9 +282,9 @@ impl AndroidSession {
                     let now = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(0));
-                    let snap = dump.into_snapshot(screen, density, now);
-                    self.effective_environment.viewport = snap.viewport;
-                    self.effective_environment.scale = snap.effective_scale();
+                    let snap = dump.into_snapshot(screen, self.density, now);
+                    // The device may have been turned since the last look.
+                    self.set_screen(screen);
                     return Ok(snap);
                 }
                 Err(error) => failure = error.to_string(),
@@ -191,18 +295,28 @@ impl AndroidSession {
         )))
     }
 
-    fn discard_recording(&mut self) {
+    /// Leaves nothing of the session running or stored on the device.
+    fn close(&mut self) {
         if let Some(mut child) = self.recording.take() {
+            // Killing `adb` does not stop the program it runs on the device.
+            let _ = Runtime::status(self.backend.stop_record());
             child.kill();
+            let _ = Runtime::status(self.backend.remove());
         }
-        let _ = Runtime::status(self.backend.remove());
+        if let Some(app) = self.app.take() {
+            let _ = Runtime::status(self.backend.stop(&app));
+        }
+    }
+}
+
+impl Drop for AndroidSession {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
 impl CaptureSession for AndroidSession {
     fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-        const DEFAULT_SWIPE_DURATION_MS: u64 = 250;
-        const DOUBLE_TAP_GAP_MS: u64 = 80;
         match action {
             UiAction::WaitMs { ms } => {
                 Runtime::sleep(*ms);
@@ -218,52 +332,62 @@ impl CaptureSession for AndroidSession {
                 Runtime::sleep(DOUBLE_TAP_GAP_MS);
                 self.tap_px(x, y)
             }
+            UiAction::RightClick { target_id } => {
+                let at = self.resolve_target_center(target_id)?;
+                self.long_press(at)
+            }
+            UiAction::Scroll {
+                target_id: None,
+                dx,
+                dy,
+            } => self.scroll(*dx, *dy),
             UiAction::ClickAt { x, y } => self.tap_px(self.to_device_px(*x), self.to_device_px(*y)),
             UiAction::Swipe {
                 from,
                 to,
                 duration_ms,
-            } => self.swipe_logical(*from, *to, duration_ms.unwrap_or(DEFAULT_SWIPE_DURATION_MS)),
-            UiAction::Drag { from, to, .. } => {
-                self.swipe_logical(*from, *to, DEFAULT_SWIPE_DURATION_MS)
-            }
+            } => self.swipe_logical(*from, *to, duration_ms.unwrap_or(SWIPE_MS)),
+            UiAction::Drag { from, to, .. } => self.swipe_logical(*from, *to, SWIPE_MS),
             _ => Err(Self::unsupported()),
         }
     }
 
     fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
-        match condition {
-            WaitCondition::Delay { ms } => {
-                Runtime::sleep(*ms);
-                Ok(())
+        if let WaitCondition::Delay { ms } = condition {
+            Runtime::sleep(*ms);
+            return Ok(());
+        }
+        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
+        loop {
+            // A screen that is still moving gives no tree, so that is not the end.
+            let failure = match self.current_tree() {
+                Ok(tree) if tree_query::meets(&tree, condition) => return Ok(()),
+                Ok(_) => String::new(),
+                Err(error) if error.class == ErrorClass::Environment => return Err(error),
+                Err(error) => format!(" ({})", error.message),
+            };
+            if Instant::now() >= deadline {
+                return Err(CaptureError::target(format!(
+                    "timed out after {} ms waiting for {condition}{failure}",
+                    self.timeout_ms
+                )));
             }
-            WaitCondition::Visible { .. } | WaitCondition::Text { .. } => {
-                Err(CaptureError::environment(NO_UI_TREE_WAIT))
-            }
+            Runtime::sleep(WAIT_POLL_MS);
         }
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {
         let shot_start = Instant::now();
         let png = self.artifacts.png(id)?;
-        let output = Runtime::output(self.backend.screencap())
-            .map_err(|e| CaptureError::environment(format!("run {ADB} screencap: {e}")))?;
-        if !output.status.success() || output.stdout.is_empty() {
-            return Err(CaptureError::target(format!(
-                "adb screencap failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
-        Runtime::write(&png, &output.stdout)
+        let shot = self.screencap()?;
+        Runtime::write(&png, &shot)
             .map_err(|e| CaptureError::environment(format!("write {}: {e}", png.display())))?;
         let shot_done = Instant::now();
         let screenshot_ms =
             u64::try_from(shot_done.duration_since(shot_start).as_millis()).unwrap_or(u64::MAX);
         let (snapshot, tree_ms, tree_skew_ms) = if self.tree {
             let tree_start = Instant::now();
-            let screen = png_size(&output.stdout)
-                .ok_or_else(|| CaptureError::target("the screenshot is not a PNG"))?;
-            let snap = self.view_tree(screen)?;
+            let snap = self.view_tree(Self::size_of(&shot)?)?;
             let tree_done = Instant::now();
             let elapsed =
                 u64::try_from(tree_done.duration_since(tree_start).as_millis()).unwrap_or(u64::MAX);
@@ -302,13 +426,12 @@ impl CaptureSession for AndroidSession {
         let Some(mut child) = self.recording.take() else {
             return Err(CaptureError::environment(NO_RECORDING));
         };
-        let stopped = Runtime::status(self.backend.stop_record())
-            .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?
-            .success();
+        // Fails when the recording already reached the longest the device allows; the file is
+        // there all the same.
+        let _ = Runtime::status(self.backend.stop_record());
         let _ = child.wait();
         Runtime::sleep(RECORDING_FLUSH_MS);
-        let pulled = stopped
-            && Runtime::status(self.backend.pull(&mp4)).is_ok_and(|status| status.success());
+        let pulled = Runtime::status(self.backend.pull(&mp4)).is_ok_and(|status| status.success());
         let _ = Runtime::status(self.backend.remove());
         if pulled && Runtime::exists(&mp4) {
             Ok(Clip {
@@ -326,7 +449,7 @@ impl CaptureSession for AndroidSession {
     }
 
     fn finish(mut self: Box<Self>) -> Result<(), CaptureError> {
-        self.discard_recording();
+        self.close();
         Ok(())
     }
 }

@@ -247,6 +247,7 @@ async function perform(action) {
 async function act(action) {
   switch (action.action) {
     case 'type-text':
+      if (!action.target_id) return page.keyboard.insertText(action.text);
       return page.fill(selector(action.target_id), action.text);
     case 'click':
       return page.click(selector(action.target_id));

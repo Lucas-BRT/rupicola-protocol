@@ -2,8 +2,7 @@
 //! grab frames with `ffmpeg` and inject pointer input with `XTest`, and the logic that
 //! turns a UI action into pointer inputs. The session in `common` runs them.
 
-use super::messages::NO_UI_TREE_WAIT;
-use crate::session::{CaptureError, WaitCondition};
+use crate::session::CaptureError;
 use jacana_protocol::UiAction;
 use std::ops::RangeInclusive;
 use std::os::unix::net::UnixStream;
@@ -35,8 +34,8 @@ const BUTTON_WHEEL_DOWN: u8 = 5;
 const BUTTON_WHEEL_LEFT: u8 = 6;
 const BUTTON_WHEEL_RIGHT: u8 = 7;
 const DEFAULT_DRAG_STEPS: u32 = 8;
-const NO_UI_TREE_ACTION: &str =
-    "this backend has no UI tree: use click-at, drag, swipe, scroll without a target or wait-ms";
+const UNSUPPORTED_ACTION: &str = "the Linux desktop backends only do click, double-click, \
+    right-click, hover, click-at, drag, swipe, scroll without a target and wait-ms";
 /// Moves the pointer to `x y`, then presses and releases `button` `repeats` times (once
 /// per wheel notch). Arguments: x, y, button (0 = move only), repeats.
 const POINTER_SCRIPT: &str = r#"
@@ -243,7 +242,7 @@ impl Screen {
     ///
     /// # Errors
     ///
-    /// For an action that needs a UI tree.
+    /// For an action the pointer alone cannot do at given coordinates.
     pub(crate) fn moves(
         action: &UiAction,
         pointer: [i32; 2],
@@ -283,21 +282,7 @@ impl Screen {
             })
             .collect()),
             UiAction::WaitMs { ms } => Ok(vec![PointerMove::Pause { ms: *ms }]),
-            _ => Err(CaptureError::environment(NO_UI_TREE_ACTION)),
-        }
-    }
-
-    /// How long a wait lasts.
-    ///
-    /// # Errors
-    ///
-    /// For a condition that needs a UI tree.
-    pub(crate) fn wait_ms(condition: &WaitCondition) -> Result<u64, CaptureError> {
-        match condition {
-            WaitCondition::Delay { ms } => Ok(*ms),
-            WaitCondition::Visible { .. } | WaitCondition::Text { .. } => {
-                Err(CaptureError::environment(NO_UI_TREE_WAIT))
-            }
+            _ => Err(CaptureError::environment(UNSUPPORTED_ACTION)),
         }
     }
 

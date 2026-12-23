@@ -210,7 +210,7 @@ fn a_plan_the_backend_cannot_honour_is_refused_before_starting() {
     let (backend, journal) = fake(SCREENSHOT_ONLY, None);
     let error = run_plan(&backend, &plan(flow(), false), Path::new("out")).unwrap_err();
     assert_eq!(error.class, ErrorClass::Environment);
-    assert!(error.message.contains("actions") && error.message.contains("video"));
+    assert!(error.message.contains("widgets") && error.message.contains("video"));
     assert!(journal.0.lock().unwrap().is_empty());
 }
 
@@ -246,10 +246,37 @@ fn coordinate_actions_need_only_the_pointer() {
     };
     let pointer = Capabilities::of(&[Capability::Pointer]);
     assert_eq!(pointer.missing(click.needs()), []);
-    assert_eq!(pointer.missing(named.needs()), [Capability::Actions]);
+    assert_eq!(pointer.missing(named.needs()), [Capability::Widgets]);
     assert_eq!(FULL.missing(click.needs()), []);
     let full_actions = Capabilities::of(&[Capability::Actions]);
     assert_eq!(full_actions.missing(click.needs()), []);
+    assert_eq!(full_actions.missing(named.needs()), []);
+}
+
+#[test]
+fn a_degraded_environment_loses_what_the_backend_lacks() {
+    let mut environment = Environment::new(VIEWPORT);
+    environment.scale = 2.0;
+    environment.color_scheme = Some(crate::session::ColorScheme::Dark);
+    environment.ui_tree = UiTreeMode::Full;
+    environment.som = true;
+    assert_eq!(environment.without(&[]), environment);
+    let without_marks = environment.without(&[Capability::Marks]);
+    assert!(!without_marks.som);
+    assert_eq!(without_marks.ui_tree, UiTreeMode::Full);
+    let bare = environment.without(&Capability::ALL);
+    assert_eq!(bare, Environment::new(VIEWPORT));
+}
+
+#[test]
+fn a_degraded_plan_draws_no_marks_the_backend_cannot_place() {
+    let (backend, _) = fake(Capabilities::of(&[Capability::UiTree]), None);
+    let mut plan = with_tree(UiTreeMode::Full, one_checkpoint(), true);
+    plan.environment.som = true;
+    let bundle = run_plan(&backend, &plan, Path::new("out")).unwrap();
+    assert!(bundle.checkpoints[0].snapshot.is_some());
+    assert_eq!(bundle.checkpoints[0].som_marks, None);
+    assert_eq!(bundle.warnings, ["backend fake lacks marks; skipped"]);
 }
 
 #[test]

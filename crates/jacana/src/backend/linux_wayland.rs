@@ -7,17 +7,33 @@ pub(crate) const SOCKET_POLLS: u32 = 50;
 pub(crate) const SOCKET_POLL_MS: u64 = 100;
 /// Name of the D-Bus socket inside the private runtime directory.
 const BUS_SOCKET: &str = "bus";
+/// Configuration of the private bus, inside the scratch directory.
+pub(crate) const BUS_CONFIG_FILE: &str = "bus.conf";
+/// A session bus that starts no services. With the system's own configuration it would start
+/// portals and the like, which cannot work in the session, and GTK waits for their answers
+/// before it opens a window.
+pub(crate) const BUS_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#;
 /// Compositor log, written next to the capture files.
 pub(crate) const COMPOSITOR_LOG: &str = "compositor.log";
 /// Folders of the private scratch directory; the first is the runtime directory.
 pub(crate) const SCRATCH_DIRS: [&str; 5] = ["runtime", "home", "config", "cache", "data"];
 
-/// Headless Linux Wayland backend using an isolated nested compositor (`weston` or `cosmic-comp`)
-/// and `grim` for screencopy capture.
+/// Headless Linux Wayland backend: a nested compositor (`cosmic-comp`, or another that can draw in
+/// an X11 window) on a virtual X display, which `ffmpeg` grabs.
 #[derive(Clone, Debug)]
 pub struct LinuxWaylandBackend {
     pub compositor: String,
-    pub socket_name: String,
     /// X display to start for the nested compositor to draw on; the first free one when unset.
     /// A display already in use is an error.
     pub display_num: Option<u16>,
@@ -27,7 +43,6 @@ impl Default for LinuxWaylandBackend {
     fn default() -> Self {
         Self {
             compositor: "cosmic-comp".to_owned(),
-            socket_name: "jacana-wayland-0".to_owned(),
             display_num: None,
         }
     }
@@ -54,10 +69,11 @@ impl LinuxWaylandBackend {
     }
 
     /// The command that starts the private D-Bus daemon.
-    pub(crate) fn bus(runtime: &Path) -> Command {
+    pub(crate) fn bus(config: &Path, runtime: &Path) -> Command {
         let mut command = Command::new("dbus-daemon");
         command
-            .args(["--session", "--nofork"])
+            .arg(format!("--config-file={}", config.display()))
+            .arg("--nofork")
             .arg(format!(
                 "--address=unix:path={}",
                 runtime.join(BUS_SOCKET).display()

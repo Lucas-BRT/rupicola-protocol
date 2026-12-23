@@ -55,6 +55,7 @@ fn plan(url: &str, steps: Vec<Step>) -> Plan {
 fn one_page_serves_actions_two_checkpoints_and_a_clip() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let (url, stop) = crate::support::serve_example();
@@ -129,6 +130,7 @@ fn one_page_serves_actions_two_checkpoints_and_a_clip() {
 fn the_page_gives_a_tree_only_as_much_as_the_plan_asks() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let (url, stop) = crate::support::serve_example();
@@ -176,6 +178,7 @@ fn the_page_gives_a_tree_only_as_much_as_the_plan_asks() {
 fn a_missing_element_is_a_target_error() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let (url, stop) = crate::support::serve_example();
@@ -195,6 +198,7 @@ fn a_missing_element_is_a_target_error() {
 fn an_unreachable_url_is_a_target_error() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let out = std::env::temp_dir().join("jacana-session-web-closed");
@@ -207,6 +211,7 @@ fn an_unreachable_url_is_a_target_error() {
 fn a_target_that_names_a_selector_engine_is_used_as_given() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let (url, stop) = crate::support::serve_example();
@@ -296,6 +301,7 @@ fn shoot_tall_page(
 fn a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let shots = shoot_tall_page(
@@ -320,6 +326,7 @@ fn a_checkpoint_right_after_a_scroll_key_shows_the_scrolled_page() {
 fn a_full_page_checkpoint_is_as_tall_as_the_page() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let shots = shoot_tall_page(
@@ -340,6 +347,7 @@ const HOVER_PAGE: &str = "data:text/html,<style>%23box{height:100px;background:b
 fn scrolling_an_element_does_not_hover_it() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let out = crate::support::out_dir("web-scroll-no-hover");
@@ -388,6 +396,7 @@ fn scrolling_an_element_does_not_hover_it() {
 fn scroll_actions_reach_an_element_a_position_and_the_end() {
     let found = WebBackend::discover("chromium");
     let Some(backend) = found else {
+        support::skip("playwright", "no Node.js or Playwright");
         return;
     };
     let shots = shoot_tall_page(

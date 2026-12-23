@@ -148,7 +148,7 @@ Before anything starts, `run_plan` compares what the plan asks for with what the
 
 ### 5. Use another backend
 
-Swap the backend and keep the plan's shape. A desktop backend takes an executable as the target and, having no UI tree, reaches things by screen coordinates:
+Swap the backend and keep the plan's shape. A desktop backend takes an executable as the target:
 
 ```rust
 use jacana::LinuxX11Backend;
@@ -206,14 +206,29 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 
 | Backend | Target | Requirements | Capabilities |
 | :--- | :--- | :--- | :--- |
-| `WebBackend` | Web (`chromium` / `firefox` / `webkit`) | Node.js + Playwright, `ffmpeg` for clips | actions on elements, UI tree, video, color scheme, scale, full-page checkpoints |
-| `CdpBackend` | Web (no Node/Playwright) | Local Chromium / Chrome / Brave, and `sh` | UI tree, color scheme, scale, waits on elements and text (screenshots always). On Unix it keeps one browser for the session and speaks the Chrome DevTools Protocol over its pipes; elsewhere it runs the browser again for each screenshot and only takes screenshots. Actions on named elements and video are not supported. |
-| `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`, `python3` with libX11 and libXtst | pointer input, video |
-| `GtkBroadwayBackend` | Linux GTK4 (no X11/Wayland) | `gtk4-broadwayd`, `WebBackend` | pointer input, video |
-| `LinuxWaylandBackend` | Linux Wayland (nested `cosmic-comp`) | `Xvfb`, the compositor, `ffmpeg`, `python3` with libX11 and libXtst | pointer input, video |
-| `AndroidAdbBackend` | Android Emulator / Device | `adb` | UI tree (UI Automator), video (screenshots always) |
+| `WebBackend` | Web (`chromium` / `firefox` / `webkit`) | Node.js + Playwright, `ffmpeg` for clips | `actions`, `waits`, `ui-tree`, `marks`, `video`, `color-scheme`, `scale`, `full-page` |
+| `CdpBackend` | Web (no Node/Playwright) | Local Chromium / Chrome / Brave, `ffmpeg` for clips | the same, and `touch` |
+| `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`, `python3` with libX11 and libXtst; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `waits`, `ui-tree`, `marks`, `video` |
+| `GtkBroadwayBackend` | Linux GTK4 (no X11/Wayland) | `gtk4-broadwayd`, `WebBackend` | `pointer`, `video` |
+| `LinuxWaylandBackend` | Linux Wayland (nested `cosmic-comp`) | those of `LinuxX11Backend`, and the compositor | `pointer`, `waits`, `ui-tree`, `video`. The compositor decides where the window goes, so the tree is relative to the window and a widget cannot be clicked by name. |
+| `AndroidAdbBackend` | Android Emulator / Device; the target is a package (`org.example.app`), a `package/activity`, or empty for what the screen shows | `adb` | `pointer`, `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 
-Every backend takes screenshots. A capability a plan needs and a backend lacks is checked before anything starts (see [Getting Started](#4-run-it)).
+Every backend takes screenshots, and pauses for a fixed time. The capabilities:
+
+| Capability | What it allows |
+| :--- | :--- |
+| `pointer` | `click-at`, `drag`, `swipe`, and `scroll` without a target |
+| `widgets` | `click`, `double-click` and `right-click` on a widget by name |
+| `hover` | `hover` over a widget by name |
+| `keyboard` | `press-key`, and `type-text` with an empty target, into what has the focus |
+| `actions` | the four above, and `focus`, `type-text`, `scroll`, `scroll-into-view`, `scroll-to` and `scroll-to-end` on a widget |
+| `touch` | `pinch` |
+| `waits` | waiting until a widget or a text shows |
+| `ui-tree`, `marks` | a UI tree with each checkpoint, and its widgets numbered on the screenshot (`som`) |
+| `video` | clips |
+| `color-scheme`, `scale`, `full-page` | the environment's color scheme and scale, and checkpoints of a whole page |
+
+`tests/conformance.rs` checks each backend against this table. A capability a plan needs and a backend lacks is checked before anything starts (see [Getting Started](#4-run-it)).
 
 ## Usage as an External Dependency
 
@@ -245,6 +260,8 @@ The `v0.3.0` tag and older ones hold the crates under their former names, `rupic
 - The one-shot `CaptureBackend::capture(request)` API, `CaptureRequest` and `CaptureOutput` are gone. Describe the capture as a `Plan` and call `run_plan`.
 - `WebBackend` no longer searches a developer's home directory for Playwright: set `JACANA_PLAYWRIGHT_DIR` or build the backend yourself.
 - `display_num` of `LinuxX11Backend` and `LinuxWaylandBackend` is an `Option<u16>`: unset, the default, takes the first free display. A display already in use is now an error; before, the session silently captured and clicked on whatever was running there.
+- Capabilities are finer: `Capability` gained `Widgets`, `Hover`, `Keyboard`, `Touch`, `Waits` and `Marks`, and the X11, Wayland and Android backends no longer declare `Actions`, most of which they refused halfway through a plan. Such a plan is now refused before it starts.
+- `AndroidAdbBackend` launches its target and stops it at the end; it used to ignore it. An empty command keeps the old behaviour. Coordinates are always logical units; they used to be pixels until a tree had been read. Build it with `..AndroidAdbBackend::default()`: it has a new `adb` field.
 - `Environment` has three new optional fields (`locale`, `timeout_ms`, `frame_interval_ms`). Build it with `Environment::new(viewport)` instead of a struct literal.
 
 ## Upgrading from 0.2.0
