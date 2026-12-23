@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::{
     fs,
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -72,30 +72,58 @@ pub fn serve_example() -> (String, Arc<AtomicBool>) {
 pub fn serve_app(name: &str) -> (String, Arc<AtomicBool>) {
     let page = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../examples/apps/medium/{name}/html/index.html"));
+    let (url, stop) = serve(move |_| fs::read_to_string(&page).ok());
+    (format!("{url}index.html"), stop)
+}
+
+/// Serves what `page` gives for a path until the returned flag is set.
+///
+/// Each connection has a thread of its own: a browser opens some that it may never use, and one
+/// of those would keep the others waiting.
+pub fn serve(
+    page: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+) -> (String, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/index.html", listener.local_addr().unwrap());
+    let url = format!("http://{}/", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
+    let page = Arc::new(page);
     thread::spawn(move || {
         while !flag.load(Ordering::Relaxed) {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buffer = [0_u8; 1024];
-                let _ = stream.read(&mut buffer);
-                if let Ok(body) = fs::read(&page) {
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(&body);
-                }
+            if let Ok((stream, _)) = listener.accept() {
+                let page = Arc::clone(&page);
+                thread::spawn(move || answer(stream, page.as_ref()));
             } else {
                 thread::sleep(ACCEPT_POLL);
             }
         }
     });
     (url, stop)
+}
+
+/// Answers the request on `stream`, if one comes.
+fn answer(mut stream: TcpStream, page: &dyn Fn(&str) -> Option<String>) {
+    // On Windows it does not wait for data otherwise, as the listener it came from.
+    let _ = stream.set_nonblocking(false);
+    let mut buffer = [0_u8; 1024];
+    let read = stream.read(&mut buffer).unwrap_or_default();
+    if read == 0 {
+        return;
+    }
+    let request = String::from_utf8_lossy(&buffer[..read]);
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    let (status, body) = match page(path) {
+        Some(body) => ("200 OK", body),
+        None => ("404 Not Found", String::new()),
+    };
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
 }
 
 /// Names the backends whose tests must run, separated by commas: a missing program fails them

@@ -8,9 +8,9 @@ use jacana::{
     session::{Environment, NetworkPolicy, Plan, Step, Target, UiTreeMode, WaitCondition},
 };
 use jacana_protocol::{CoordinateSpace, UiAction};
-use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 in_every_browser!(
     gestures_reach_the_page_as_a_person_makes_them,
@@ -155,41 +155,19 @@ fn png_height(path: &std::path::Path) -> u32 {
     u32::from_be_bytes(slice.try_into().unwrap())
 }
 
-fn serve_html() -> (String, std::thread::JoinHandle<()>) {
+fn serve_html() -> (String, Arc<AtomicBool>) {
     serve_page(HTML)
 }
 
-fn serve_page(html: &'static str) -> (String, std::thread::JoinHandle<()>) {
+fn serve_page(html: &'static str) -> (String, Arc<AtomicBool>) {
     serve_pages(vec![("/", html)])
 }
 
-fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut s = stream;
-            let mut buf = [0u8; 1024];
-            let read = s.read(&mut buf).unwrap_or_default();
-            let request = String::from_utf8_lossy(&buf[..read]);
-            let path = request
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1))
-                .unwrap_or("/");
-            let html = pages
-                .iter()
-                .find_map(|(route, body)| (*route == path).then_some(*body))
-                .unwrap_or("<!doctype html><title>Not found</title>");
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                html.len(),
-                html
-            );
-            let _ = s.write_all(resp.as_bytes());
-        }
-    });
-    (format!("http://127.0.0.1:{port}/"), handle)
+fn serve_pages(pages: Vec<(&'static str, &'static str)>) -> (String, Arc<AtomicBool>) {
+    support::serve(move |path| {
+        let found = pages.iter().find(|(route, _)| *route == path);
+        found.map(|(_, body)| (*body).to_owned())
+    })
 }
 
 fn click_activates_delegated_and_normal_navigation_links(backend: &dyn CaptureBackend) {
