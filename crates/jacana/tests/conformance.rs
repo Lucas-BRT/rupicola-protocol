@@ -61,6 +61,36 @@ impl Fixture {
         }
     }
 
+    /// Built in `out` by the compiler that comes with the .NET Framework, as every Windows does.
+    #[cfg(windows)]
+    fn wpf(out: &Path) -> Self {
+        const FRAMEWORK: &str = r"Microsoft.NET\Framework64\v4.0.30319";
+        std::fs::create_dir_all(out).unwrap();
+        let source = out.join("wpf_app.cs");
+        std::fs::write(&source, include_str!("fixtures/wpf_app.cs")).unwrap();
+        let app = out.join("wpf_app.exe");
+        let folder = Path::new(&std::env::var_os("windir").unwrap()).join(FRAMEWORK);
+        let built = std::process::Command::new(folder.join("csc.exe"))
+            .args(["/nologo", "/target:winexe"])
+            .arg(format!("/lib:{}", folder.join("WPF").display()))
+            .args(
+                ["WindowsBase", "PresentationCore", "PresentationFramework"]
+                    .map(|name| format!("/reference:{name}.dll")),
+            )
+            .arg("/reference:System.Xaml.dll")
+            .arg(format!("/out:{}", app.display()))
+            .arg(&source)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&built.stdout);
+        assert!(built.status.success(), "{said}");
+        Self {
+            target: Target::program(app.to_str().unwrap(), &[]),
+            button: "Go",
+            field: "field",
+        }
+    }
+
     /// One step of every kind but checkpoints and recordings.
     fn every_step(&self) -> Vec<Step> {
         let button = || self.button.to_owned();
@@ -373,6 +403,16 @@ fn linux_wayland() {
 fn windows_desktop() {
     if support::has_windows_desktop() {
         Fixture::win32().check(&jacana::WindowsDesktopBackend, "win32");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_desktop_shows_a_wpf_application() {
+    if support::has_windows_desktop() {
+        let out = support::out_dir("wpf-app");
+        Fixture::wpf(&out).check(&jacana::WindowsDesktopBackend, "wpf");
+        support::finish(&out);
     }
 }
 

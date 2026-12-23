@@ -328,6 +328,23 @@ impl Window {
         rect
     }
 
+    /// The part a person sees. The rest is a border to grab that Windows leaves empty.
+    fn seen_rect(self) -> Rect {
+        self.attribute(DWMWA_EXTENDED_FRAME_BOUNDS)
+            .unwrap_or_else(|| self.rect())
+    }
+
+    /// The left, top, width and height of the part a person sees, in pixels.
+    pub(crate) fn bounds(self) -> [f64; 4] {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.seen_rect();
+        [left, top, right - left, bottom - top].map(f64::from)
+    }
+
     /// Puts the window in the top left corner of the screen, over every other, and makes it
     /// `size` pixels when it is one that can be resized.
     ///
@@ -339,7 +356,7 @@ impl Window {
                 ShowWindow(self.0, SW_RESTORE);
             }
             let outer = self.rect();
-            let seen: Rect = self.attribute(DWMWA_EXTENDED_FRAME_BOUNDS).unwrap_or(outer);
+            let seen = self.seen_rect();
             let [left, top] = [seen.left - outer.left, seen.top - outer.top];
             let [right, bottom] = [outer.right - seen.right, outer.bottom - seen.bottom];
             let resizable = GetWindowLongW(self.0, GWL_STYLE) & WS_THICKFRAME != 0;

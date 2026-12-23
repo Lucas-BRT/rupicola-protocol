@@ -429,6 +429,17 @@ impl Reader {
         value
     }
 
+    /// `sides`, in pixels, as a rectangle in logical units.
+    fn logical(&self, sides: [f64; 4]) -> Rect {
+        let [x, y, width, height] = sides.map(|side| side / self.scale);
+        Rect {
+            x,
+            y,
+            width: width.max(0.0),
+            height: height.max(0.0),
+        }
+    }
+
     /// `element` and everything in it. `path` is where it sits in the tree, which names it when
     /// its application does not.
     fn widget(&mut self, element: &Object, path: &str) -> WidgetNode {
@@ -439,16 +450,7 @@ impl Reader {
             .ok()
             .and_then(|index| CONTROL_TYPES.get(index))
             .map_or("Unknown", |name| *name);
-        let [x, y, width, height] = get(PROPERTY_BOUNDS)
-            .rect()
-            .unwrap_or_default()
-            .map(|side| side / self.scale);
-        let bounds = Rect {
-            x,
-            y,
-            width: width.max(0.0),
-            height: height.max(0.0),
-        };
+        let bounds = self.logical(get(PROPERTY_BOUNDS).rect().unwrap_or_default());
         let own_id = get(PROPERTY_AUTOMATION_ID).text();
         let id = own_id
             .filter(|id| !self.ids.contains(id))
@@ -476,7 +478,7 @@ impl Reader {
             value: value.map(|text| first(&text, MAX_VALUE)),
             bounds,
             state: WidgetState {
-                visible: !flag(PROPERTY_IS_OFFSCREEN) && width > 0.0 && height > 0.0,
+                visible: !flag(PROPERTY_IS_OFFSCREEN) && bounds.width > 0.0 && bounds.height > 0.0,
                 enabled: get(PROPERTY_IS_ENABLED).flag().unwrap_or(true),
                 focused: flag(PROPERTY_HAS_FOCUS),
                 hovered: false,
@@ -533,7 +535,9 @@ fn read_here(windows: &[Window], scale: f64) -> Result<Option<Reading>, HResult>
         } else {
             format!("w{index}")
         };
-        let widget = reader.widget(&element, &path);
+        let mut widget = reader.widget(&element, &path);
+        // UI Automation counts the empty border around a window as part of it.
+        widget.bounds = reader.logical(window.bounds());
         if let Some(reading) = &mut reading {
             reading.root.children.push(widget);
         } else {
