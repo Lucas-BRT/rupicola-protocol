@@ -10,6 +10,7 @@ use crate::backend::cdp::{BROWSER_CANDIDATES, PAGE_HELPERS_JS};
 use crate::backend::dom_tree::{DOM_SNAPSHOT_JS, DomTree};
 use crate::backend::messages::NO_FRAMES;
 use crate::backend::tool::Tool;
+use crate::backend::tree_query;
 use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
 use crate::backend::web_driver::Frame;
 #[cfg(not(unix))]
@@ -1005,7 +1006,8 @@ impl CdpSession {
 
 impl CaptureSession for CdpSession {
     fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-        match action {
+        let action = tree_query::on_page(action, || self.page_tree())?;
+        match action.as_ref() {
             UiAction::WaitMs { ms } => {
                 return self.wait_ms(*ms);
             }
@@ -1084,6 +1086,19 @@ impl CaptureSession for CdpSession {
     fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
         match condition {
             WaitCondition::Delay { ms } => self.wait_ms(*ms),
+            WaitCondition::Visible { target_id } if tree_query::needs_tree(target_id) => {
+                let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
+                while !tree_query::meets(&self.page_tree()?, condition)? {
+                    if Instant::now() >= deadline {
+                        return Err(CaptureError::target(format!(
+                            "timed out after {} ms waiting for {condition}",
+                            self.timeout_ms
+                        )));
+                    }
+                    self.wait_ms(POLL_MS)?;
+                }
+                Ok(())
+            }
             WaitCondition::Visible { target_id } => {
                 let target = serde_json::to_string(target_id)
                     .map_err(|e| CaptureError::environment(e.to_string()))?;
@@ -1101,6 +1116,10 @@ impl CaptureSession for CdpSession {
                 )
             }
         }
+    }
+
+    fn observe(&mut self) -> Result<UiSnapshot, CaptureError> {
+        self.page_tree()
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {

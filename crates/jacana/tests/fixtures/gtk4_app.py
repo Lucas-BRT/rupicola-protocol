@@ -19,7 +19,7 @@ def activate(app):
         if gesture.get_current_button() == RIGHT_BUTTON:
             status.set_label("right-clicked")
         else:
-            status.set_label("double-clicked" if count >= 2 else "clicked")
+            status.set_label({1: "clicked", 2: "double-clicked"}.get(count, f"{count} clicks"))
 
     pointer.connect("pressed", pressed)
     button.add_controller(pointer)

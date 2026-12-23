@@ -3,9 +3,9 @@
 
 mod support;
 
-use jacana::session::{Environment, Plan, Step, Target, WaitCondition};
+use jacana::session::{Capability, Environment, Plan, Step, Target, WaitCondition};
 use jacana::{CaptureBackend, run_plan};
-use jacana_protocol::UiAction;
+use jacana_protocol::{UiAction, WidgetKind};
 use std::path::Path;
 
 const VIEWPORT: [u32; 2] = [400, 300];
@@ -166,6 +166,20 @@ impl Fixture {
                 backend.id()
             );
         }
+        let observed = session.observe();
+        assert_eq!(
+            backend.capabilities().contains(Capability::UiTree),
+            observed.is_ok(),
+            "{} ended with {observed:?}",
+            backend.id()
+        );
+        if let Ok(tree) = observed {
+            assert!(
+                tree.flatten_boxes()
+                    .iter()
+                    .any(|widget| widget.kind == WidgetKind::Button)
+            );
+        }
         session.finish().unwrap();
     }
 
@@ -187,13 +201,13 @@ impl Fixture {
             ),
             (
                 UiAction::Click {
-                    target_id: target_id(),
+                    target_id: "kind=button[name=\"Go\"]".to_owned(),
                 },
                 "clicked",
             ),
             (
                 UiAction::DoubleClick {
-                    target_id: target_id(),
+                    target_id: "text=Go".to_owned(),
                 },
                 "double-clicked",
             ),

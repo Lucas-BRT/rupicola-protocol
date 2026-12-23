@@ -361,7 +361,7 @@ impl CaptureSession for AndroidSession {
         loop {
             // A screen that is still moving gives no tree, so that is not the end.
             let failure = match self.current_tree() {
-                Ok(tree) if tree_query::meets(&tree, condition) => return Ok(()),
+                Ok(tree) if tree_query::meets(&tree, condition)? => return Ok(()),
                 Ok(_) => String::new(),
                 Err(error) if error.class == ErrorClass::Environment => return Err(error),
                 Err(error) => format!(" ({})", error.message),
@@ -374,6 +374,10 @@ impl CaptureSession for AndroidSession {
             }
             Runtime::sleep(WAIT_POLL_MS);
         }
+    }
+
+    fn observe(&mut self) -> Result<UiSnapshot, CaptureError> {
+        self.current_tree()
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {

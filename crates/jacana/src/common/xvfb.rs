@@ -21,7 +21,12 @@ use jacana_protocol::{UiAction, UiSnapshot};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
+
+/// Presses closer together than this are one double or triple click to a toolkit (400 ms in GTK
+/// and Qt), so the clicks of two actions are kept further apart.
+const MULTI_CLICK: Duration = Duration::from_millis(500);
 
 /// What a session can do when the target's window has its place decided by a compositor: the
 /// tree is relative to the window, so where a widget is on screen is not known.
@@ -55,6 +60,8 @@ pub(crate) struct XvfbSession {
     capabilities: Capabilities,
     /// The private accessibility bus, when this system can run one.
     atspi_address: Option<String>,
+    /// When a button was last pressed.
+    last_press: Option<Instant>,
     /// Whether the plan wants the tree with each screenshot.
     tree: bool,
     timeout_ms: u64,
@@ -99,6 +106,7 @@ impl XvfbSession {
             },
             capabilities: backend.capabilities(),
             atspi_address: None,
+            last_press: None,
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
             timeout_ms: environment.timeout_ms.unwrap_or(WAIT_TIMEOUT_MS),
         })
@@ -312,10 +320,18 @@ impl XvfbSession {
         button: u8,
         repeats: u32,
     ) -> Result<(), CaptureError> {
+        if repeats > 0
+            && let Some(last) = self.last_press
+        {
+            thread::sleep(MULTI_CLICK.saturating_sub(last.elapsed()));
+        }
         let status = Runtime::status(self.screen.pointer(at, button, repeats))
             .map_err(|e| CaptureError::environment(format!("run python3: {e}")))?;
         if !status.success() {
             return Err(Screen::pointer_failed(status));
+        }
+        if repeats > 0 {
+            self.last_press = Some(Instant::now());
         }
         self.pointer = at;
         Ok(())
@@ -403,7 +419,7 @@ impl CaptureSession for XvfbSession {
         loop {
             // The target may have no window yet, so a tree that cannot be read is not the end.
             let failure = match self.read_tree() {
-                Ok(tree) if tree_query::meets(&tree, condition) => return Ok(()),
+                Ok(tree) if tree_query::meets(&tree, condition)? => return Ok(()),
                 Ok(_) => String::new(),
                 Err(error) if error.class == ErrorClass::Environment => return Err(error),
                 Err(error) => format!(" ({})", error.message),
@@ -416,6 +432,10 @@ impl CaptureSession for XvfbSession {
             }
             Runtime::sleep(WAIT_POLL_MS);
         }
+    }
+
+    fn observe(&mut self) -> Result<UiSnapshot, CaptureError> {
+        self.read_tree()
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {

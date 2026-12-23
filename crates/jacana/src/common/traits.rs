@@ -19,6 +19,17 @@ pub trait CaptureSession: Send {
     /// Fails when the condition is not met in time.
     fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError>;
 
+    /// The UI tree of what the target shows now, with all its text, whatever the environment's
+    /// [`crate::session::UiTreeMode`] keeps in checkpoints. Only backends with
+    /// [`crate::session::Capability::UiTree`] override it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend has no tree, or it cannot be read.
+    fn observe(&mut self) -> Result<UiSnapshot, CaptureError> {
+        Err(CaptureError::environment("this backend has no UI tree"))
+    }
+
     /// # Errors
     ///
     /// Fails when the frame cannot be grabbed.

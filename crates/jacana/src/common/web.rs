@@ -3,6 +3,7 @@
 use crate::backend::WebBackend;
 use crate::backend::artifacts::Artifacts;
 use crate::backend::messages::{DRIVER_EXITED, DRIVER_NO_PIPES, NO_FRAMES};
+use crate::backend::tree_query;
 use crate::backend::web::{Encoder, FRAME_LIST, FRAMES_DIR};
 use crate::backend::web_driver::{DriverReply, DriverRequest, Frame};
 use crate::common::runtime::{Child, ReadMessage, Runtime, WORK_LIMIT};
@@ -11,7 +12,7 @@ use crate::session::{
     Capabilities, Capability, CaptureError, CaptureTiming, Checkpoint, Clip, EffectiveEnvironment,
     Environment, Target, UiTreeMode, WaitCondition,
 };
-use jacana_protocol::UiAction;
+use jacana_protocol::{UiAction, UiSnapshot};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -105,6 +106,7 @@ impl CaptureBackend for WebBackend {
             child,
             artifacts: Artifacts::new(out),
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
+            wait_limit: Duration::from_millis(environment.timeout_ms.unwrap_or(WAIT_TIMEOUT_MS)),
             step_limit: DRIVER_GRACE
                 + Duration::from_millis(
                     environment.timeout_ms.unwrap_or(0) + environment.settle_ms.unwrap_or(0),
@@ -123,6 +125,10 @@ impl CaptureBackend for WebBackend {
     }
 }
 
+/// Milliseconds a wait may take when the plan names no limit; the driver's own default.
+const WAIT_TIMEOUT_MS: u64 = 10_000;
+/// Milliseconds between two looks at a page that is being waited for.
+const WAIT_POLL_MS: u64 = 100;
 /// What ends a message of the driver.
 const LINE_END: u8 = b'\n';
 /// Longest the driver may take over a step on top of the step's own limit: it has limits of its
@@ -137,6 +143,8 @@ struct WebSession {
     tree: bool,
     /// Longest the driver may take to answer, pauses the plan asks for aside.
     step_limit: Duration,
+    /// Longest a wait may take.
+    wait_limit: Duration,
     effective_environment: EffectiveEnvironment,
 }
 
@@ -215,11 +223,34 @@ impl WebSession {
 
 impl CaptureSession for WebSession {
     fn perform(&mut self, action: &UiAction) -> Result<(), CaptureError> {
-        self.call(&DriverRequest::Perform { action }).map(|_| ())
+        let action = tree_query::on_page(action, || self.observe())?;
+        self.call(&DriverRequest::Perform { action: &action })
+            .map(|_| ())
     }
 
     fn wait_for(&mut self, condition: &WaitCondition) -> Result<(), CaptureError> {
+        if let WaitCondition::Visible { target_id } = condition
+            && tree_query::needs_tree(target_id)
+        {
+            let deadline = Instant::now() + self.wait_limit;
+            while !tree_query::meets(&self.observe()?, condition)? {
+                if Instant::now() >= deadline {
+                    return Err(CaptureError::target(format!(
+                        "timed out after {} ms waiting for {condition}",
+                        self.wait_limit.as_millis()
+                    )));
+                }
+                Runtime::sleep(WAIT_POLL_MS);
+            }
+            return Ok(());
+        }
         self.call(&DriverRequest::Wait { condition }).map(|_| ())
+    }
+
+    fn observe(&mut self) -> Result<UiSnapshot, CaptureError> {
+        self.call(&DriverRequest::Observe)?
+            .tree()
+            .ok_or_else(|| CaptureError::environment("the driver sent no tree"))
     }
 
     fn screenshot(&mut self, id: &str) -> Result<Checkpoint, CaptureError> {

@@ -83,7 +83,8 @@ let plan = Plan {
 ```
 
 - A `Checkpoint` is a screenshot; a clip is everything between `StartRecording` and `StopRecording`. Ids become file names, so they may only hold letters, digits, `-` and `_`.
-- On the web backend a `target_id` is an element id (`"go"`), or any [Playwright selector](https://playwright.dev/docs/selectors) when it says so: `"css=button.primary"`, `"text=Save"`, `"//li[2]"`.
+- A `target_id` names a widget the same way on every backend that has a UI tree: by id (`"go"`), by the text it shows (`"text=Save"`), or by its kind and exact label (`"kind=button[name=\"Save\"]"`, or just `"kind=button"` when there is only one). An action needs a selector that names a single widget; a wait is content with any.
+- Web backends also take `"css=button.primary"` and `"xpath=//li[2]"`, and `WebBackend` any [Playwright selector](https://playwright.dev/docs/selectors). Desktop and Android backends also take a widget's label (`"Save"`).
 - On the web backend an action returns once its effect is on screen: the driver waits for the page to paint a few frames without scrolling, so a `Checkpoint` right after `PressKey`, `Scroll` or `Click` shows the result. `environment.settle_ms` adds a fixed pause after every action for pages that animate for longer.
 - `UiAction::Scroll` scrolls by a delta: with the mouse wheel where the pointer is, or, with a `target_id`, the element (or its closest scrollable ancestor) without moving the pointer. `ScrollIntoView` brings an element on screen without moving the pointer, `ScrollTo` goes to an offset and `ScrollToEnd` to the end, of the page or, with a `target_id`, of an element.
 - `Checkpoint { full_page: true }` shoots the whole scrollable page instead of the viewport. It needs the `full-page` capability, which only `WebBackend` has.
@@ -146,7 +147,23 @@ A checkpoint keeps a UI tree only when the plan asks: `environment.ui_tree` is `
 
 Before anything starts, `run_plan` compares what the plan asks for with what the backend can do (`backend.capabilities()`). A plan the backend cannot honour is refused with an `Environment` error naming what is missing, unless `allow_degraded` is `true`: then it runs without those steps and records a warning for each. Errors carry a class: `Environment` means the machine could not run the backend (a missing tool, no display); `Target` means the application failed to start or answer.
 
-### 5. Use another backend
+### 5. Drive a session step by step
+
+A plan says everything up front. To decide each step from what is on screen, start the session yourself:
+
+```rust
+let mut session = backend.start(&target, &Environment::new([480, 240]), Path::new("out"))?;
+let tree = session.observe()?;
+println!("{}", tree.to_compact_text());
+session.perform(&UiAction::Click { target_id: "kind=button[name=\"Go\"]".to_owned() })?;
+session.wait_for(&WaitCondition::Text { text: "Done".to_owned() })?;
+session.screenshot("after")?;
+session.finish()?;
+```
+
+`observe` returns the whole tree, with the text on screen, whatever `ui_tree` keeps in checkpoints.
+
+### 6. Use another backend
 
 Swap the backend and keep the plan's shape. A desktop backend takes an executable as the target:
 

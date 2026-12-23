@@ -357,6 +357,8 @@ async function handle(request) {
       return perform(request.action);
     case 'wait':
       return waitFor(request.condition);
+    case 'observe':
+      return { snapshot: await snapshot() };
     case 'screenshot':
       await page.screenshot({ path: request.path, fullPage: request.full_page });
       return request.tree ? { snapshot: await snapshot() } : {};

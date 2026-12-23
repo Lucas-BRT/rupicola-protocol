@@ -32,6 +32,7 @@ pub(crate) enum DriverRequest<'a> {
     Wait {
         condition: &'a WaitCondition,
     },
+    Observe,
     Screenshot {
         path: &'a Path,
         /// Whether to walk the page's DOM too; a plan that wants no tree never pays for it.
