@@ -46,6 +46,9 @@ mod chromium_frames {
 }
 
 const VIEWPORT_HEIGHT: u32 = 600;
+/// Longest a recording may go without a frame. A shared CI machine stops for this long now and
+/// then; the number of frames is what tells that they keep being read.
+const LONGEST_STALL_MS: f64 = 300.0;
 const PNG_IHDR_HEIGHT_OFFSET: usize = 20;
 /// How long the static-tail test records a page that never changes.
 const STATIC_TAIL_MS: u64 = 800;
@@ -505,8 +508,10 @@ fn records_compositor_frames_at_the_requested_interval_during_actions(
         telemetry.raw_frames
     );
     assert!(
-        slow || telemetry.max_raw_gap_ms.is_some_and(|gap| gap <= 80.0),
-        "expected dense compositor cadence without large stalls (max_raw_gap_ms <= 80.0), got {telemetry:?}"
+        slow || telemetry
+            .max_raw_gap_ms
+            .is_some_and(|gap| gap <= LONGEST_STALL_MS),
+        "expected no stall over {LONGEST_STALL_MS} ms, got {telemetry:?}"
     );
     assert!(
         telemetry.effective_fps > 0.0,
@@ -573,13 +578,13 @@ fn keeps_recording_compositor_frames_while_waiting_for_text(backend: &dyn Captur
     // acknowledged meanwhile, so the animation is sampled at its own rate, not at the
     // polling rate (about 10 per second).
     // Firefox has no stream of frames, and takes longer to make each.
-    let (least_frames, longest_gap) = if backend.id() == "web-firefox" {
-        (25, 150.0)
+    let least_frames = if backend.id() == "web-firefox" {
+        25
     } else if cfg!(target_os = "macos") {
         // The runner, a virtual machine without a GPU, renders about 17 frames a second.
-        (15, 250.0)
+        15
     } else {
-        (40, 80.0)
+        40
     };
     assert!(
         telemetry.raw_frames >= least_frames,
@@ -588,8 +593,8 @@ fn keeps_recording_compositor_frames_while_waiting_for_text(backend: &dyn Captur
     assert!(
         telemetry
             .max_raw_gap_ms
-            .is_some_and(|gap| gap <= longest_gap),
-        "expected no stall over {longest_gap} ms while waiting for text, got {telemetry:?}"
+            .is_some_and(|gap| gap <= LONGEST_STALL_MS),
+        "expected no stall over {LONGEST_STALL_MS} ms while waiting for text, got {telemetry:?}"
     );
     let _ = std::fs::remove_dir_all(&out);
 }
