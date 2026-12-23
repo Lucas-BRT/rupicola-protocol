@@ -4,12 +4,13 @@ What is planned and not built yet. The README describes what exists.
 
 ## Windows desktop: leave "experimental"
 
-`WindowsDesktopBackend` has only run under Wine, which cannot list the widgets inside a window.
-Before the label goes:
+`WindowsDesktopBackend` passes `conformance` and `session_windows` on Windows Server 2022 in a
+virtual machine, at 100%, 125% and 200% scaling, with Win32 and WPF applications. An Electron
+application passed the same checks once the plan waited for its content, which appears after its
+window does. Before the label goes:
 
-- `conformance` and `session_windows` pass on Windows, where CI requires them.
-- Tried by hand on a scaled display (125% and 200%), and with WPF, WinUI, Qt and Electron
-  applications.
+- The same tests pass on the Windows runner, where CI requires them.
+- Tried with WinUI and Qt applications.
 
 ## macOS desktop
 
