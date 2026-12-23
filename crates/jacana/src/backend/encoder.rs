@@ -17,6 +17,8 @@ const CONCAT_INPUT_FRAMERATE: &str = "1000";
 /// Without B-frames: frames come at uneven times, and when the last one stored is shown before
 /// another, the file gets a duration that ends too soon and players cut the end of the clip.
 pub(crate) const H264: [&str; 6] = ["-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p"];
+/// The filter that makes both sides of a frame even, as the encoder needs them.
+pub(crate) const EVEN_SIZE: &str = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
 /// The most of what `ffmpeg` says that an error repeats.
 const MAX_STDERR_TAIL_BYTES: usize = 512;
 
@@ -103,12 +105,7 @@ impl Encoder {
         command
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
             .arg(list)
-            .args([
-                "-vf",
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "-fps_mode",
-                "vfr",
-            ])
+            .args(["-vf", EVEN_SIZE, "-fps_mode", "vfr"])
             .args(H264)
             .args(["-movflags", "+faststart"])
             .arg(mp4)

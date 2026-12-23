@@ -1,10 +1,10 @@
 //! Processes, pipes, files and sockets, as the sessions use them.
 
-use crate::backend::tool::Tool;
 use crate::session::CaptureError;
+use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -265,30 +265,35 @@ impl Runtime {
         thread::sleep(Duration::from_millis(ms));
     }
 
-    /// Whether `tool` is on `PATH`.
-    pub(crate) fn is_available(tool: Tool<'_>) -> bool {
-        Self::status(tool.probe()).is_ok_and(|status| status.success())
+    /// The program called `name`: the first one on `PATH`, or `name` itself when it is a path.
+    pub(crate) fn find_program(name: impl AsRef<OsStr>) -> Option<PathBuf> {
+        Self::find_program_in(name.as_ref(), &std::env::var_os("PATH")?)
     }
 
-    /// Resolves `tool` on `PATH` when available.
-    pub(crate) fn resolve_tool(tool: Tool<'_>) -> Option<std::path::PathBuf> {
-        let output = Self::output(tool.locate()).ok()?;
-        if !output.status.success() {
-            return None;
+    fn find_program_in(name: &OsStr, folders: &OsStr) -> Option<PathBuf> {
+        let mut file = name.to_owned();
+        // As `Command` does on Windows, where programs are called without their extension.
+        if Path::new(name).extension().is_none() {
+            file.push(std::env::consts::EXE_SUFFIX);
         }
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        (!path.is_empty()).then(|| std::path::PathBuf::from(path))
+        if Path::new(name).components().count() > 1 {
+            return Self::is_program(Path::new(&file)).then(|| file.into());
+        }
+        std::env::split_paths(folders)
+            .map(|folder| folder.join(&file))
+            .find(|path| Self::is_program(path))
     }
 
-    /// # Errors
-    ///
-    /// An environment error naming the program when it is not on `PATH`.
-    pub(crate) fn require(tool: Tool<'_>) -> Result<(), CaptureError> {
-        if Self::is_available(tool) {
-            Ok(())
-        } else {
-            Err(tool.missing())
+    /// Whether `path` is a file this system would run.
+    fn is_program(path: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            path.metadata()
+                .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
         }
+        #[cfg(not(unix))]
+        path.is_file()
     }
 
     /// Resolves `host:port` to its IP addresses.
@@ -348,7 +353,7 @@ impl Runtime {
     ///
     /// Everyone can write where it goes, so a directory that is already there may be someone
     /// else's and is never used. On Windows the temporary directory is the user's own.
-    pub(crate) fn private_dir() -> io::Result<std::path::PathBuf> {
+    pub(crate) fn private_dir() -> io::Result<PathBuf> {
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::SystemTime;
         static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -506,6 +511,19 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
             assert!(started.elapsed() < PROMPT);
         }
+    }
+
+    #[test]
+    fn a_program_is_found_by_its_name_or_its_path() {
+        let folders = OsStr::new("/nowhere:/etc:/usr/bin:/bin");
+        let find = |name: &str| Runtime::find_program_in(OsStr::new(name), folders);
+        let shell = find("sh").unwrap();
+        assert!(shell.is_absolute() && shell.ends_with("sh"));
+        assert_eq!(find(shell.to_str().unwrap()), Some(shell));
+        // In `/etc`, but not a program.
+        assert_eq!(find("passwd").filter(|path| path.starts_with("/etc")), None);
+        assert_eq!(find("/etc/passwd"), None);
+        assert_eq!(find("no-such-program"), None);
     }
 
     #[test]

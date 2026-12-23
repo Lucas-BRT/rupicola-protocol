@@ -149,12 +149,11 @@ impl CaptureBackend for RemoteBackend {
         environment: &Environment,
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
-        Runtime::create_dir_all(out)
-            .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+        let artifacts = Artifacts::create(out)?;
         let (link, _) = Link::open(&self.command, &self.args)?;
         let mut session = RemoteSession {
             link,
-            artifacts: Artifacts::new(out),
+            artifacts,
             effective_environment: None,
         };
         session.ask(&Request::Start {

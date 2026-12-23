@@ -1,11 +1,13 @@
-//! The nested-Wayland backend as a session.
+//! The nested-Wayland backend as a desktop.
 
 use crate::backend::LinuxWaylandBackend;
+use crate::backend::artifacts::Artifacts;
 use crate::backend::linux_wayland::{COMPOSITOR_LOG, SCRATCH_DIRS, SOCKET_POLL_MS, SOCKET_POLLS};
+use crate::common::desktop::{AT_THE_ORIGIN, DesktopSession, PLACED_BY_OTHERS};
 use crate::common::runtime::{Child, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
-use crate::common::xvfb::{self, XvfbSession};
-use crate::session::{Capabilities, CaptureError, Environment, Target};
+use crate::common::xvfb::Xvfb;
+use crate::session::{Capabilities, CaptureError, DEFAULT_SCALE, Environment, Target};
 use std::path::Path;
 
 impl LinuxWaylandBackend {
@@ -21,18 +23,17 @@ impl LinuxWaylandBackend {
         Err(CaptureError::environment(Self::no_socket(out)))
     }
 
-    /// An associated function rather than a method: the macro renames paths, not
-    /// method calls.
     fn spawn_compositor(
-        backend: &Self,
-        session: &XvfbSession,
+        &self,
+        desktop: &Xvfb,
         viewport: [u32; 2],
         scratch: &Path,
+        artifacts: &Artifacts,
     ) -> Result<Child, CaptureError> {
-        let log = Runtime::log_file(&session.out().join(COMPOSITOR_LOG))
+        let log = Runtime::log_file(&artifacts.file(COMPOSITOR_LOG))
             .map_err(|e| CaptureError::environment(format!("create the compositor log: {e}")))?;
-        Runtime::spawn(backend.compositor(session.display(), viewport, scratch, log)).map_err(|e| {
-            CaptureError::environment(format!("start compositor '{}': {e}", backend.compositor))
+        Runtime::spawn(self.compositor(desktop.display(), viewport, scratch, log)).map_err(|e| {
+            CaptureError::environment(format!("start compositor '{}': {e}", self.compositor))
         })
     }
 }
@@ -44,9 +45,9 @@ impl CaptureBackend for LinuxWaylandBackend {
 
     fn capabilities(&self) -> Capabilities {
         if self.is_kiosk() {
-            xvfb::DIRECT
+            AT_THE_ORIGIN
         } else {
-            xvfb::COMPOSITED
+            PLACED_BY_OTHERS
         }
     }
 
@@ -59,24 +60,32 @@ impl CaptureBackend for LinuxWaylandBackend {
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let program = target.as_program()?;
-        let mut session =
-            XvfbSession::open(self, &self.compositor, self.display_num, environment, out)?;
-        let scratch = session.scratch()?;
-        let runtime = session.runtime_dir()?;
+        let artifacts = Artifacts::create(out)?;
+        let mut desktop = Xvfb::open(self.display_num, environment.viewport)?;
+        let scratch = desktop.scratch()?;
+        let runtime = desktop.runtime_dir()?;
         for dir in SCRATCH_DIRS {
             Runtime::create_dir_all(&scratch.join(dir))
                 .map_err(|e| CaptureError::environment(format!("create {dir}: {e}")))?;
         }
-        let compositor = Self::spawn_compositor(self, &session, environment.viewport, &scratch)?;
-        session.adopt(compositor);
+        let compositor =
+            self.spawn_compositor(&desktop, environment.viewport, &scratch, &artifacts)?;
+        desktop.adopt(compositor);
         let socket = Self::wait_for_socket(&runtime, out)?;
-        session.nest()?;
+        desktop.nest()?;
         let mut app_cmd = Self::app(program, &scratch, &socket);
-        session.offer_tree(&mut app_cmd)?;
+        desktop.offer_tree(&mut app_cmd, environment)?;
         let app = Runtime::spawn(app_cmd)
             .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
-        session.adopt(app);
+        desktop.adopt(app);
         Runtime::sleep(environment.warmup_ms);
-        Ok(Box::new(session))
+        Ok(Box::new(DesktopSession::new(
+            self,
+            &self.compositor,
+            DEFAULT_SCALE,
+            desktop,
+            environment,
+            artifacts,
+        )))
     }
 }

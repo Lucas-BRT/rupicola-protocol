@@ -1,15 +1,13 @@
 //! Host OS dependency and capability probing across all capture backends.
 
 use crate::backend::android_adb::ADB;
-use crate::backend::cdp::BROWSER_CANDIDATES;
-use crate::backend::tool::Tool;
 use crate::backend::{AndroidAdbBackend, CdpBackend, FirefoxBackend};
 #[cfg(all(unix, feature = "ffmpeg"))]
 use crate::backend::{LinuxWaylandBackend, LinuxX11Backend};
+#[cfg(all(unix, feature = "ffmpeg"))]
+use crate::common::desktop::{AT_THE_ORIGIN, PLACED_BY_OTHERS};
 use crate::common::runtime::Runtime;
 use crate::common::traits::CaptureBackend;
-#[cfg(all(unix, feature = "ffmpeg"))]
-use crate::common::xvfb;
 use crate::session::{BackendKind, BackendReport};
 #[cfg(all(unix, feature = "ffmpeg"))]
 use std::path::PathBuf;
@@ -46,19 +44,7 @@ pub fn installed_browser() -> Option<Box<dyn CaptureBackend>> {
 }
 
 fn probe_cdp() -> BackendReport {
-    let mut detected = Vec::new();
-    if let Some(env_bin) = crate::backend::CdpBackend::env_browser_bin()
-        && Runtime::is_file(&env_bin)
-    {
-        detected.push(env_bin);
-    }
-    for candidate in BROWSER_CANDIDATES {
-        if let Some(path) = Runtime::resolve_tool(Tool(candidate))
-            && !detected.contains(&path)
-        {
-            detected.push(path);
-        }
-    }
+    let detected = CdpBackend::installed();
     let available = !detected.is_empty();
     let missing = if available {
         Vec::new()
@@ -82,8 +68,7 @@ fn probe_cdp() -> BackendReport {
 /// The `ffmpeg` this build runs, when it is there.
 #[cfg(all(unix, feature = "ffmpeg"))]
 fn resolve_ffmpeg() -> Option<PathBuf> {
-    let ffmpeg = crate::ffmpeg::path();
-    Runtime::resolve_tool(Tool(ffmpeg.to_str()?))
+    Runtime::find_program(crate::ffmpeg::path())
 }
 
 #[cfg(all(unix, feature = "ffmpeg"))]
@@ -96,7 +81,7 @@ fn probe_x11() -> BackendReport {
         missing.push(FFMPEG_TOOL.to_owned());
     }
     for tool in [XVFB_TOOL, PYTHON3_TOOL] {
-        if let Some(path) = Runtime::resolve_tool(Tool(tool)) {
+        if let Some(path) = Runtime::find_program(tool) {
             detected.push(path);
         } else {
             missing.push(tool.to_owned());
@@ -107,7 +92,7 @@ fn probe_x11() -> BackendReport {
         label: "Linux X11 (Xvfb + ffmpeg)".to_owned(),
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
-        capabilities: xvfb::DIRECT,
+        capabilities: AT_THE_ORIGIN,
         detected_binaries: detected,
         missing_dependencies: missing,
         install_guidance: X11_GUIDANCE.to_owned(),
@@ -124,13 +109,13 @@ fn probe_wayland() -> BackendReport {
         missing.push(FFMPEG_TOOL.to_owned());
     }
     for tool in [XVFB_TOOL, PYTHON3_TOOL, DBUS_DAEMON_TOOL] {
-        if let Some(path) = Runtime::resolve_tool(Tool(tool)) {
+        if let Some(path) = Runtime::find_program(tool) {
             detected.push(path);
         } else {
             missing.push(tool.to_owned());
         }
     }
-    let found = WAYLAND_COMPOSITORS.map(|name| Runtime::resolve_tool(Tool(name)));
+    let found = WAYLAND_COMPOSITORS.map(Runtime::find_program);
     // Only `cosmic-comp`: the backend has to be told to use it, and can do less.
     let floating = found[0].is_none() && found[1].is_some();
     if found.iter().all(Option::is_none) {
@@ -143,9 +128,9 @@ fn probe_wayland() -> BackendReport {
         kind: BackendKind::Desktop,
         available: missing.is_empty(),
         capabilities: if floating {
-            xvfb::COMPOSITED
+            PLACED_BY_OTHERS
         } else {
-            xvfb::DIRECT
+            AT_THE_ORIGIN
         },
         detected_binaries: detected,
         missing_dependencies: missing,
@@ -156,7 +141,7 @@ fn probe_wayland() -> BackendReport {
 fn probe_android() -> BackendReport {
     let mut detected = Vec::new();
     let mut missing = Vec::new();
-    if let Some(path) = Runtime::resolve_tool(Tool(ADB)) {
+    if let Some(path) = Runtime::find_program(ADB) {
         detected.push(path);
     } else {
         missing.push(ADB.to_owned());

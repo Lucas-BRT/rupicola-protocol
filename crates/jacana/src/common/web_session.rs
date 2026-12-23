@@ -329,7 +329,7 @@ impl<B: Browser + 'static> WebSession<B> {
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let mut session = Self {
             browser,
-            artifacts: Artifacts::new(out),
+            artifacts: Artifacts::create(out)?,
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,
             limits: Limits::of(environment),
             settle_ms: environment.settle_ms.unwrap_or(0),

@@ -4,7 +4,6 @@ use crate::backend::FirefoxBackend;
 use crate::backend::firefox::{
     FIREFOX_CANDIDATES, FIREFOX_PATHS, PREFERENCES_FILE, STYLES, STYLES_FILE,
 };
-use crate::backend::tool::Tool;
 use crate::common::keys;
 use crate::common::network::check_network_url;
 use crate::common::runtime::{Child, ReadMessage, Runtime};
@@ -57,9 +56,7 @@ impl FirefoxBackend {
     /// Every Firefox found: the one `JACANA_FIREFOX_BIN` names, the ones on `PATH`, and the
     /// ones where its installers leave it.
     pub(crate) fn installed() -> Vec<PathBuf> {
-        let on_path = FIREFOX_CANDIDATES
-            .iter()
-            .filter_map(|name| Runtime::resolve_tool(Tool(name)));
+        let on_path = FIREFOX_CANDIDATES.iter().filter_map(Runtime::find_program);
         let mut found: Vec<PathBuf> = Self::env_browser_bin()
             .into_iter()
             .chain(on_path)

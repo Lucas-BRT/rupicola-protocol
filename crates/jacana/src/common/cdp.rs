@@ -5,8 +5,7 @@
 //! `--remote-debugging-port=0` and speaks the protocol over a local `WebSocket`.
 
 use crate::backend::CdpBackend;
-use crate::backend::cdp::BROWSER_CANDIDATES;
-use crate::backend::tool::Tool;
+use crate::backend::cdp::{BROWSER_CANDIDATES, browser_paths};
 use crate::common::keys::{self, KeyPress, SHIFT};
 use crate::common::runtime::{Child, ReadMessage, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
@@ -20,7 +19,7 @@ use crate::session::{
     NetworkPolicy, Target,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The byte that ends every message on the protocol's pipes.
@@ -32,20 +31,25 @@ const PROFILE_DIR: &str = ".chromium-profile";
 const TOUCH_STEPS: u32 = 8;
 
 impl CdpBackend {
-    /// Discovers a Chromium-family browser binary via env override or `PATH`.
+    /// Every Chromium-family browser found: the one `JACANA_CHROMIUM_BIN` or `CHROME_BIN` names,
+    /// the ones on `PATH`, and the ones where their installers leave them.
+    pub(crate) fn installed() -> Vec<PathBuf> {
+        let on_path = BROWSER_CANDIDATES.iter().filter_map(Runtime::find_program);
+        let mut found: Vec<PathBuf> = Self::env_browser_bin()
+            .into_iter()
+            .chain(on_path)
+            .chain(browser_paths())
+            .filter(|path| Runtime::is_file(path))
+            .collect();
+        found.dedup();
+        found
+    }
+
+    /// The first Chromium-family browser found: the one `JACANA_CHROMIUM_BIN` or `CHROME_BIN`
+    /// names, one on `PATH`, or one where its installer leaves it.
     #[must_use]
     pub fn discover() -> Option<Self> {
-        if let Some(env_bin) = Self::env_browser_bin()
-            && Runtime::is_file(&env_bin)
-        {
-            return Some(Self::new(env_bin));
-        }
-        for candidate in BROWSER_CANDIDATES {
-            if Runtime::is_available(Tool(candidate)) {
-                return Some(Self::new(candidate));
-            }
-        }
-        None
+        Self::installed().into_iter().next().map(Self::new)
     }
 }
 

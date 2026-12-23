@@ -30,6 +30,41 @@ pub(crate) const BROWSER_CANDIDATES: [&str; 10] = [
     "microsoft-edge-stable",
     "vivaldi",
 ];
+/// Where browsers are installed on macOS, which leaves them out of `PATH`.
+const MACOS_PATHS: [&str; 4] = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+];
+/// Folders programs are installed in on Windows, by the variable that names each.
+const WINDOWS_FOLDERS: [&str; 3] = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
+/// Where browsers are inside those folders. Windows comes with the last one.
+const WINDOWS_PATHS: [&str; 4] = [
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
+];
+
+/// Where installers leave Chromium-family browsers on systems that keep them out of `PATH`, the
+/// preferred ones first.
+pub(crate) fn browser_paths() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return MACOS_PATHS.map(PathBuf::from).to_vec();
+    }
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let folders = WINDOWS_FOLDERS.map(std::env::var_os);
+    WINDOWS_PATHS
+        .iter()
+        .flat_map(|path| {
+            let folders = folders.iter().flatten();
+            folders.map(move |folder| Path::new(folder).join(path))
+        })
+        .collect()
+}
 
 /// Web capture backend that drives an installed Chromium-family browser directly.
 ///

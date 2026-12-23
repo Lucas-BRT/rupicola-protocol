@@ -6,6 +6,8 @@ pub(crate) mod android_adb;
 pub(crate) mod annotate;
 pub(crate) mod bidi;
 pub(crate) mod cdp;
+#[cfg(all(unix, feature = "ffmpeg"))]
+pub(crate) mod desktop;
 pub(crate) mod keys;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod linux_wayland;

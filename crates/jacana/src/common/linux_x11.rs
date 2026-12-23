@@ -1,10 +1,12 @@
 //! The X11 backend as a session.
 
 use crate::backend::LinuxX11Backend;
+use crate::backend::artifacts::Artifacts;
+use crate::common::desktop::{AT_THE_ORIGIN, DesktopSession};
 use crate::common::runtime::Runtime;
 use crate::common::traits::{CaptureBackend, CaptureSession};
-use crate::common::xvfb::{self, XvfbSession};
-use crate::session::{Capabilities, CaptureError, Environment, Target};
+use crate::common::xvfb::Xvfb;
+use crate::session::{Capabilities, CaptureError, DEFAULT_SCALE, Environment, Target};
 use std::path::Path;
 
 impl CaptureBackend for LinuxX11Backend {
@@ -13,7 +15,7 @@ impl CaptureBackend for LinuxX11Backend {
     }
 
     fn capabilities(&self) -> Capabilities {
-        xvfb::DIRECT
+        AT_THE_ORIGIN
     }
 
     fn start(
@@ -23,14 +25,22 @@ impl CaptureBackend for LinuxX11Backend {
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let program = target.as_program()?;
-        let mut session = XvfbSession::open(self, "xvfb", self.display_num, environment, out)?;
-        let runtime = session.runtime_dir()?;
-        let mut app_cmd = Self::app(program, session.display(), &runtime);
-        session.offer_tree(&mut app_cmd)?;
-        let app = Runtime::spawn(app_cmd)
+        let artifacts = Artifacts::create(out)?;
+        let mut desktop = Xvfb::open(self.display_num, environment.viewport)?;
+        let runtime = desktop.runtime_dir()?;
+        let mut app = Self::app(program, desktop.display(), &runtime);
+        desktop.offer_tree(&mut app, environment)?;
+        let app = Runtime::spawn(app)
             .map_err(|e| CaptureError::target(format!("launch '{}': {e}", program.0)))?;
-        session.adopt(app);
+        desktop.adopt(app);
         Runtime::sleep(environment.warmup_ms);
-        Ok(Box::new(session))
+        Ok(Box::new(DesktopSession::new(
+            self,
+            "xvfb",
+            DEFAULT_SCALE,
+            desktop,
+            environment,
+            artifacts,
+        )))
     }
 }

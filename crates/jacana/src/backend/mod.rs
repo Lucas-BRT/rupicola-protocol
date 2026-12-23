@@ -12,6 +12,8 @@ pub(crate) mod annotate;
 pub(crate) mod artifacts;
 pub(crate) mod base64;
 pub(crate) mod cdp;
+#[cfg(all(unix, feature = "ffmpeg"))]
+pub(crate) mod desktop;
 pub(crate) mod dom_tree;
 pub(crate) mod encoder;
 pub(crate) mod firefox;
@@ -24,7 +26,6 @@ pub(crate) mod linux_x11;
 pub(crate) mod messages;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod session_bus;
-pub(crate) mod tool;
 pub(crate) mod tree_query;
 pub(crate) mod vision;
 #[cfg(all(unix, feature = "ffmpeg"))]

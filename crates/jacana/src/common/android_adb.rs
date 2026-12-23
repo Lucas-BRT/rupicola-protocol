@@ -5,7 +5,6 @@ use crate::backend::android_adb::{ADB, App, DUMP_ATTEMPTS, DUMP_RETRY_MS, RECORD
 use crate::backend::android_ui::{AndroidDump, density_dpi, png_size, scale};
 use crate::backend::artifacts::Artifacts;
 use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
-use crate::backend::tool::Tool;
 use crate::backend::tree_query;
 use crate::common::keys;
 use crate::common::runtime::{Child, Runtime, TOOL_LIMIT, WORK_LIMIT};
@@ -63,7 +62,12 @@ impl CaptureBackend for AndroidAdbBackend {
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let app = App::of(target)?;
-        Runtime::require(Tool(&self.adb.to_string_lossy()))?;
+        if Runtime::find_program(&self.adb).is_none() {
+            return Err(CaptureError::environment(format!(
+                "{} not found in PATH",
+                self.adb.display()
+            )));
+        }
         let state = Runtime::output(self.get_state())
             .map_err(|e| CaptureError::environment(format!("run {ADB}: {e}")))?;
         if !state.status.success() {
@@ -72,11 +76,10 @@ impl CaptureBackend for AndroidAdbBackend {
                 String::from_utf8_lossy(&state.stderr).trim()
             )));
         }
-        Runtime::create_dir_all(out)
-            .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+        let artifacts = Artifacts::create(out)?;
         let mut session = AndroidSession {
             backend: self.clone(),
-            artifacts: Artifacts::new(out),
+            artifacts,
             recording: None,
             app: None,
             tree: environment.ui_tree != UiTreeMode::Off || environment.som,

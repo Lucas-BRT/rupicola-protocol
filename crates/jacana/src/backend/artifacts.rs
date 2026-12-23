@@ -8,15 +8,17 @@ pub(crate) struct Artifacts {
 }
 
 impl Artifacts {
-    pub(crate) fn new(out: &Path) -> Self {
-        Self {
+    /// The files of a session inside `out`, which is created if it has to be.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when it cannot be created.
+    pub(crate) fn create(out: &Path) -> Result<Self, CaptureError> {
+        std::fs::create_dir_all(out)
+            .map_err(|e| CaptureError::environment(format!("create {}: {e}", out.display())))?;
+        Ok(Self {
             out: out.to_path_buf(),
-        }
-    }
-
-    /// The output directory.
-    pub(crate) fn dir(&self) -> &Path {
-        &self.out
+        })
     }
 
     /// The file for a screenshot called `id`.
