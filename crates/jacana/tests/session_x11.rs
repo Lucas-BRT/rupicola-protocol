@@ -6,7 +6,7 @@ mod support;
 
 use jacana::{
     session::{Environment, Plan, Step, Target, UiTreeMode, WaitCondition},
-    {LinuxX11Backend, run_plan},
+    {CaptureBackend as _, LinuxX11Backend, run_plan},
 };
 use jacana_protocol::{CoordinateSpace, SnapshotSource, WidgetKind};
 use std::{fs, process::Command};
@@ -186,6 +186,43 @@ fn an_unsafe_id_is_refused_before_anything_starts() {
     assert!(!out.exists());
 }
 
+/// An app of which only one instance may run, already open elsewhere, still opens its window
+/// in the capture: the two share no session bus.
+#[test]
+fn an_app_that_is_already_open_is_captured_too() {
+    if !support::has_desktop("x11", &["Xvfb"]) {
+        return;
+    }
+    let out = std::env::temp_dir().join("jacana-session-x11-twice");
+    let _ = fs::remove_dir_all(&out);
+    let environment = Environment::new(GTK4_VIEWPORT);
+    let shown = WaitCondition::Visible {
+        target_id: "Go".to_owned(),
+    };
+    let mut sessions = Vec::new();
+    for name in ["first", "second"] {
+        let mut session = LinuxX11Backend::default()
+            .start(&gtk4_app(), &environment, &out.join(name))
+            .unwrap();
+        session.wait_for(&shown).unwrap();
+        sessions.push(session);
+    }
+    for session in sessions {
+        session.finish().unwrap();
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+fn gtk4_app() -> Target {
+    Target {
+        command: "/usr/bin/python3".to_owned(),
+        args: vec![format!(
+            "{}/tests/fixtures/gtk4_app.py",
+            env!("CARGO_MANIFEST_DIR")
+        )],
+    }
+}
+
 #[test]
 fn gtk4_app_emits_live_atspi_tree_and_som_overlay() {
     if !support::has_desktop("x11", &["Xvfb", "ffmpeg"]) {
@@ -197,18 +234,19 @@ fn gtk4_app_emits_live_atspi_tree_and_som_overlay() {
     environment.ui_tree = UiTreeMode::Interactive;
     environment.som = true;
     let plan = Plan {
-        target: Target {
-            command: "/usr/bin/python3".to_owned(),
-            args: vec![format!(
-                "{}/tests/fixtures/gtk4_app.py",
-                env!("CARGO_MANIFEST_DIR")
-            )],
-        },
+        target: gtk4_app(),
         environment,
-        steps: vec![Step::Checkpoint {
-            id: "gtk4".to_owned(),
-            full_page: false,
-        }],
+        steps: vec![
+            Step::Wait {
+                condition: WaitCondition::Visible {
+                    target_id: "Go".to_owned(),
+                },
+            },
+            Step::Checkpoint {
+                id: "gtk4".to_owned(),
+                full_page: false,
+            },
+        ],
         allow_degraded: false,
     };
     let bundle = run_plan(&LinuxX11Backend::default(), &plan, &out).unwrap();

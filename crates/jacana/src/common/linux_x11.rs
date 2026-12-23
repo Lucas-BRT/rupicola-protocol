@@ -23,7 +23,8 @@ impl CaptureBackend for LinuxX11Backend {
         out: &Path,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let mut session = XvfbSession::open(self, "xvfb", self.display_num, environment, out)?;
-        let mut app_cmd = Self::app(target, session.display());
+        let runtime = session.runtime_dir()?;
+        let mut app_cmd = Self::app(target, session.display(), &runtime);
         session.offer_tree(&mut app_cmd)?;
         let app = Runtime::spawn(app_cmd)
             .map_err(|e| CaptureError::target(format!("launch '{}': {e}", target.command)))?;

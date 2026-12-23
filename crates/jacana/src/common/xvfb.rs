@@ -5,6 +5,7 @@ use crate::backend::linux_atspi::{
     ATSPI_BUS_POLL_MS, ATSPI_BUS_POLLS, ATSPI_BUS_SETTLE_MS, ATSPI_SOCKET_NAME, AtspiBus, AtspiTree,
 };
 use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
+use crate::backend::session_bus::{BUS_CONFIG, BUS_CONFIG_FILE, RUNTIME_DIR, SessionBus};
 use crate::backend::tree_query;
 use crate::backend::xvfb::{
     BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
@@ -163,6 +164,30 @@ impl XvfbSession {
         self.processes.push(child);
     }
 
+    /// Creates the runtime directory of the session's applications, with a session bus of
+    /// their own; returns its path.
+    ///
+    /// Without `dbus-daemon` the applications find no bus, which they tolerate.
+    ///
+    /// # Errors
+    ///
+    /// An environment error when the directory or the bus's configuration cannot be written.
+    pub(crate) fn runtime_dir(&mut self) -> Result<PathBuf, CaptureError> {
+        let scratch = self.scratch()?;
+        let runtime = scratch.join(RUNTIME_DIR);
+        let config = scratch.join(BUS_CONFIG_FILE);
+        Runtime::create_dir_all(&runtime)
+            .and_then(|()| Runtime::set_private(&runtime))
+            .and_then(|()| Runtime::write(&config, BUS_CONFIG.as_bytes()))
+            .map_err(|e| CaptureError::environment(format!("set up {}: {e}", scratch.display())))?;
+        if let Ok(mut bus) = Runtime::spawn(SessionBus::daemon(&config, &runtime))
+            && Self::wait_for_bus(&mut bus, &SessionBus::socket(&runtime)).is_ok()
+        {
+            self.adopt(bus);
+        }
+        Ok(runtime)
+    }
+
     /// Starts an accessibility bus of the session's own and aims `app` at it, so that the
     /// session can act on widgets by name and read the tree.
     ///
@@ -219,7 +244,7 @@ impl XvfbSession {
             Runtime::sleep(ATSPI_BUS_POLL_MS);
         }
         Err(CaptureError::environment(
-            "the AT-SPI dbus-daemon did not open its socket",
+            "the dbus-daemon did not open its socket",
         ))
     }
 

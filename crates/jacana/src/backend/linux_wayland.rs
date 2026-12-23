@@ -1,3 +1,4 @@
+use crate::backend::session_bus::{RUNTIME_DIR, SessionBus};
 use crate::session::Target;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -5,29 +6,10 @@ use std::process::{Command, Stdio};
 /// Milliseconds between looks for the compositor's socket, and how many looks.
 pub(crate) const SOCKET_POLLS: u32 = 50;
 pub(crate) const SOCKET_POLL_MS: u64 = 100;
-/// Name of the D-Bus socket inside the private runtime directory.
-const BUS_SOCKET: &str = "bus";
-/// Configuration of the private bus, inside the scratch directory.
-pub(crate) const BUS_CONFIG_FILE: &str = "bus.conf";
-/// A session bus that starts no services. With the system's own configuration it would start
-/// portals and the like, which cannot work in the session, and GTK waits for their answers
-/// before it opens a window.
-pub(crate) const BUS_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"#;
 /// Compositor log, written next to the capture files.
 pub(crate) const COMPOSITOR_LOG: &str = "compositor.log";
-/// Folders of the private scratch directory; the first is the runtime directory.
-pub(crate) const SCRATCH_DIRS: [&str; 5] = ["runtime", "home", "config", "cache", "data"];
+/// Folders of the private scratch directory, next to the runtime directory.
+pub(crate) const SCRATCH_DIRS: [&str; 4] = ["home", "config", "cache", "data"];
 
 /// Headless Linux Wayland backend: a nested compositor (`cosmic-comp`, or another that can draw in
 /// an X11 window) on a virtual X display, which `ffmpeg` grabs.
@@ -52,7 +34,6 @@ impl LinuxWaylandBackend {
     /// The environment every process of the session shares: private runtime, home and
     /// bus, so nothing touches the user's own desktop session.
     fn private_env(command: &mut Command, scratch: &Path) {
-        let runtime = scratch.join("runtime");
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -60,27 +41,8 @@ impl LinuxWaylandBackend {
             .env("XDG_CONFIG_HOME", scratch.join("config"))
             .env("XDG_CACHE_HOME", scratch.join("cache"))
             .env("XDG_DATA_HOME", scratch.join("data"))
-            .env("XDG_RUNTIME_DIR", &runtime)
-            .env(
-                "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}", runtime.join(BUS_SOCKET).display()),
-            )
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
-    }
-
-    /// The command that starts the private D-Bus daemon.
-    pub(crate) fn bus(config: &Path, runtime: &Path) -> Command {
-        let mut command = Command::new("dbus-daemon");
-        command
-            .arg(format!("--config-file={}", config.display()))
-            .arg("--nofork")
-            .arg(format!(
-                "--address=unix:path={}",
-                runtime.join(BUS_SOCKET).display()
-            ))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
+        SessionBus::offer(command, &scratch.join(RUNTIME_DIR));
     }
 
     /// The command that starts the nested compositor on `display`, logging to `log`.

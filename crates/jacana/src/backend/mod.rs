@@ -22,6 +22,8 @@ pub(crate) mod linux_wayland;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod linux_x11;
 pub(crate) mod messages;
+#[cfg(all(unix, feature = "ffmpeg"))]
+pub(crate) mod session_bus;
 pub(crate) mod tool;
 pub(crate) mod tree_query;
 pub(crate) mod vision;

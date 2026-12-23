@@ -1,9 +1,7 @@
 //! The nested-Wayland backend as a session.
 
 use crate::backend::LinuxWaylandBackend;
-use crate::backend::linux_wayland::{
-    BUS_CONFIG, BUS_CONFIG_FILE, COMPOSITOR_LOG, SCRATCH_DIRS, SOCKET_POLL_MS, SOCKET_POLLS,
-};
+use crate::backend::linux_wayland::{COMPOSITOR_LOG, SCRATCH_DIRS, SOCKET_POLL_MS, SOCKET_POLLS};
 use crate::common::runtime::{Child, Runtime};
 use crate::common::traits::{CaptureBackend, CaptureSession};
 use crate::common::xvfb::{self, XvfbSession};
@@ -58,18 +56,10 @@ impl CaptureBackend for LinuxWaylandBackend {
         let mut session =
             XvfbSession::open(self, &self.compositor, self.display_num, environment, out)?;
         let scratch = session.scratch()?;
-        let runtime = scratch.join(SCRATCH_DIRS[0]);
+        let runtime = session.runtime_dir()?;
         for dir in SCRATCH_DIRS {
             Runtime::create_dir_all(&scratch.join(dir))
                 .map_err(|e| CaptureError::environment(format!("create {dir}: {e}")))?;
-        }
-        let _ = Runtime::set_private(&runtime);
-        // Apps tolerate a missing bus, so only a bus that is there gets adopted.
-        let config = scratch.join(BUS_CONFIG_FILE);
-        Runtime::write(&config, BUS_CONFIG.as_bytes())
-            .map_err(|e| CaptureError::environment(format!("write {}: {e}", config.display())))?;
-        if let Ok(bus) = Runtime::spawn(Self::bus(&config, &runtime)) {
-            session.adopt(bus);
         }
         let compositor = Self::spawn_compositor(self, &session, &scratch)?;
         session.adopt(compositor);
