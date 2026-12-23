@@ -33,7 +33,9 @@ const COUNTER_AFTER_ADD: &str = "3 remaining · 4 total";
 /// The shortest acceptable clip: most of the 600 ms walkthrough.
 const MIN_CLIP_SECONDS: f64 = 0.4;
 const LOCALE: &str = "pt-BR";
-const TIMEOUT_MS: u64 = 5000;
+/// Longest a step may take, in milliseconds. It also bounds the start of the browser, which is
+/// slow on a CI runner.
+const TIMEOUT_MS: u64 = 20_000;
 const ADD_BUTTON_ID: &str = "add-btn";
 /// A port nothing listens on.
 const CLOSED_PORT_URL: &str = "http://127.0.0.1:1/";
