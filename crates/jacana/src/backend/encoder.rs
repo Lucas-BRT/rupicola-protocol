@@ -12,6 +12,11 @@ const LAST_FRAME_SECONDS: f64 = 0.1;
 const MS_PER_SECOND: f64 = 1000.0;
 /// The concat image demuxer defaults to 25 fps; use millisecond precision for frame durations.
 const CONCAT_INPUT_FRAMERATE: &str = "1000";
+/// How every clip is encoded.
+///
+/// Without B-frames: frames come at uneven times, and when the last one stored is shown before
+/// another, the file gets a duration that ends too soon and players cut the end of the clip.
+pub(crate) const H264: [&str; 6] = ["-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p"];
 /// The most of what `ffmpeg` says that an error repeats.
 const MAX_STDERR_TAIL_BYTES: usize = 512;
 
@@ -104,7 +109,7 @@ impl Encoder {
                 "-fps_mode",
                 "vfr",
             ])
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(H264)
             .args(["-movflags", "+faststart"])
             .arg(mp4)
             .stdout(Stdio::null())
@@ -116,6 +121,7 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::runtime::Runtime;
 
     const RELATIVE_FRAME: &str = "out/.recording-frames/frame000000.jpg";
 
@@ -165,88 +171,78 @@ mod tests {
         assert_eq!(last_duration(&list), "0.100");
     }
 
-    #[test]
-    fn encoding_preserves_sixteen_millisecond_frame_timestamps() {
-        use std::{
-            fs,
-            process::Command,
-            time::{SystemTime, UNIX_EPOCH},
-        };
-
-        if Command::new("ffmpeg").arg("-version").output().is_err()
-            || Command::new("ffprobe").arg("-version").output().is_err()
-        {
-            return;
+    /// Encodes a clip of frames shown at `times`, in milliseconds, that ends at `end_ms`, and
+    /// gives what `ffprobe` says about `entries` of it; `None` without the tools.
+    fn probe_clip(times: &[f64], end_ms: Option<f64>, entries: &str) -> Option<String> {
+        let probe_available = Command::new("ffprobe").arg("-version").output().is_ok();
+        if !probe_available || crate::ffmpeg::command().arg("-version").output().is_err() {
+            return None;
         }
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "jacana-frame-timing-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-
-        let frames: Vec<_> = (0_u8..4)
-            .map(|index| {
+        let dir = Runtime::private_dir().unwrap();
+        let frames: Vec<_> = times
+            .iter()
+            .enumerate()
+            .map(|(index, ms)| {
                 let file = dir.join(format!("frame-{index}.ppm"));
+                let shade = u8::try_from(index * 40).unwrap();
                 let mut ppm = b"P6\n2 2\n255\n".to_vec();
-                for _ in 0..4 {
-                    ppm.extend_from_slice(&[index * 60, 0, 0]);
-                }
-                fs::write(&file, ppm).unwrap();
-                Frame {
-                    file,
-                    ms: f64::from(index) * 16.0,
-                }
+                ppm.extend_from_slice(&[shade, 0, 0].repeat(4));
+                std::fs::write(&file, ppm).unwrap();
+                Frame { file, ms: *ms }
             })
             .collect();
         let list = dir.join(FRAME_LIST);
         let mp4 = dir.join("clip.mp4");
-        fs::write(&list, Encoder::frame_list(&frames, None)).unwrap();
-
-        let status = Encoder::command(&list, &mp4).status().unwrap();
-        assert!(status.success(), "ffmpeg exited with {status}");
-
+        std::fs::write(&list, Encoder::frame_list(&frames, end_ms)).unwrap();
+        let encoded = Runtime::output(Encoder::command(&list, &mp4)).unwrap();
+        assert!(encoded.status.success(), "{encoded:?}");
         let probe = Command::new("ffprobe")
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "frame=best_effort_timestamp_time",
-                "-of",
-                "csv=p=0",
-            ])
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", entries, "-of", "csv=p=0"])
             .arg(&mp4)
             .output()
             .unwrap();
-        assert!(
-            probe.status.success(),
-            "ffprobe failed: {}",
-            String::from_utf8_lossy(&probe.stderr)
-        );
-        let timestamps: Vec<f64> = String::from_utf8(probe.stdout)
-            .unwrap()
+        assert!(probe.status.success(), "{probe:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+        Some(String::from_utf8(probe.stdout).unwrap())
+    }
+
+    #[test]
+    fn encoding_preserves_sixteen_millisecond_frame_timestamps() {
+        const TIMES: [f64; 4] = [0.0, 16.0, 32.0, 48.0];
+        let Some(probed) = probe_clip(&TIMES, None, "frame=best_effort_timestamp_time") else {
+            return;
+        };
+        let timestamps: Vec<f64> = probed
             .lines()
             .map(|line| line.split(',').next().unwrap().parse().unwrap())
             .collect();
-        assert!(
-            timestamps.len() >= frames.len(),
-            "expected all source frames, got {}",
-            timestamps.len()
-        );
-        for pair in timestamps.windows(2).take(frames.len() - 1) {
+        assert!(timestamps.len() >= TIMES.len(), "{timestamps:?}");
+        for pair in timestamps.windows(2).take(TIMES.len() - 1) {
             let interval = pair[1] - pair[0];
             assert!(
                 (interval - 0.016).abs() <= 0.001,
                 "expected 16 ms PTS spacing, got {interval:.3} s"
             );
         }
-        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_clip_lasts_until_its_end_whatever_the_pauses_between_frames() {
+        for (times, end_ms) in [
+            (&[0.0, 40.0, 80.0, 713.0][..], 813.0),
+            (&[0.0, 50.0, 100.0, 150.0], 750.0),
+            (&[0.0, 16.0, 136.0, 1036.0], 1936.0),
+        ] {
+            let Some(probed) = probe_clip(times, Some(end_ms), "format=duration") else {
+                return;
+            };
+            let seconds: f64 = probed.trim().parse().unwrap();
+            assert!(
+                (seconds - end_ms / MS_PER_SECOND).abs() < 0.01,
+                "{times:?} until {end_ms} ms made a clip of {seconds} s"
+            );
+        }
     }
 
     #[test]

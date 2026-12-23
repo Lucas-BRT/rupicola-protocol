@@ -1,6 +1,7 @@
 //! The session on a virtual X display, shared by the X11 and Wayland backends.
 
 use crate::backend::artifacts::Artifacts;
+use crate::backend::encoder::H264;
 use crate::backend::linux_atspi::{
     ATSPI_BUS_POLL_MS, ATSPI_BUS_POLLS, ATSPI_BUS_SETTLE_MS, ATSPI_SOCKET_NAME, AtspiBus, AtspiTree,
 };
@@ -494,7 +495,7 @@ impl CaptureSession for XvfbSession {
         let _ = Runtime::remove_file(&self.artifacts.file(RECORDING_FILE));
         let mut command = self.screen.grab(true);
         command
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(H264)
             .args(["-movflags", "+faststart"])
             .arg(self.artifacts.file(RECORDING_FILE))
             .stdin(Stdio::piped())

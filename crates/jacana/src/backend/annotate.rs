@@ -1,5 +1,6 @@
 //! The `ffmpeg` commands that draw annotations and make GIFs; `common` runs them.
 
+use crate::backend::encoder::H264;
 use jacana_protocol::{AnnotationBox, CoordinateSpace, SomMark};
 use std::io;
 use std::path::Path;
@@ -166,7 +167,7 @@ impl Ffmpeg {
         command
             .arg("-vf")
             .arg(filters.join(","))
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(H264)
             .args(["-movflags", "+faststart"])
             .arg(output);
         Ok(command)
