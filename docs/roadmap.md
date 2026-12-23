@@ -32,6 +32,9 @@ A `Desktop` implementation, as X11 and Windows have; the session around it is sh
   started by `bash`; checking that is the first step.
 - `ffmpeg-vendored` has no build for macOS.
 
+Keyboard shortcuts that edit text, such as select all, do not work yet in the web backends on
+macOS: conformance skips them there.
+
 ## Safari
 
 A `Browser` implementation, as Chromium and Firefox have. Only on macOS: Apple ships no other.

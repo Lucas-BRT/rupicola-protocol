@@ -86,7 +86,8 @@ jobs:
           $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path $chrome)) { throw "Chrome not found at $chrome" }
           "JACANA_CHROMIUM_BIN=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - run: cargo nextest run --locked --workspace
+      # Every failure of a run at once, as each system has its own.
+      - run: cargo nextest run --locked --workspace --no-fail-fast
         env:
           # A missing media tool fails the tests that need it instead of skipping them.
           JACANA_REQUIRE_DEPS: ${{ runner.os != 'macOS' && '1' || '' }}

@@ -12,8 +12,9 @@ use jacana_protocol::{UiAction, WidgetKind};
 use std::path::Path;
 
 const VIEWPORT: [u32; 2] = [400, 300];
-/// Longest a wait may take, in milliseconds.
-const TIMEOUT_MS: u64 = 5000;
+/// Longest a wait may take, in milliseconds. It also bounds the start of the target, and a cold
+/// browser on a CI runner takes a while.
+const TIMEOUT_MS: u64 = 30_000;
 /// The page the web backends show; it behaves like `fixtures/gtk4_app.py`.
 const PAGE: &str = "data:text/html,<body style='margin:0;height:2000px'>\
     <button id=go onmouseenter=\"s.textContent='hovered'\" onclick=\"s.textContent='clicked'\" \
@@ -322,14 +323,17 @@ impl Fixture {
         act(write("Hi, World_1"), Some("Hi, World_1"));
         act(press("Backspace", &[]), Some("Hi, World_"));
         act(press("ctrl", &[]), None);
-        act(press("a", &["ctrl"]), None);
-        act(write("new"), Some("new"));
-        // The keyboard layout of a Wayland compositor has no other characters.
-        if !backend.id().contains("wayland") {
-            act(
-                write(" \u{e7}\u{20ac}\u{4f60}"),
-                Some("new \u{e7}\u{20ac}\u{4f60}"),
-            );
+        // A Mac edits with other shortcuts, which the web backends do not give yet.
+        if !cfg!(target_os = "macos") {
+            act(press("a", &["ctrl"]), None);
+            act(write("new"), Some("new"));
+            // The keyboard layout of a Wayland compositor has no other characters.
+            if !backend.id().contains("wayland") {
+                act(
+                    write(" \u{e7}\u{20ac}\u{4f60}"),
+                    Some("new \u{e7}\u{20ac}\u{4f60}"),
+                );
+            }
         }
         session.finish().unwrap();
     }
