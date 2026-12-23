@@ -149,6 +149,19 @@ pub fn has_desktop(backend: &str, tools: &[&str]) -> bool {
     ready
 }
 
+/// Whether an application can be captured on this Windows desktop.
+#[cfg(windows)]
+pub fn has_windows_desktop() -> bool {
+    let reports = jacana::probe_environment();
+    let ready = reports
+        .iter()
+        .any(|report| report.id == "windows-desktop" && report.available);
+    if !ready {
+        skip("windows", "no ffmpeg");
+    }
+    ready
+}
+
 /// The Chromium-family browser to test with, unless none is installed.
 pub fn chromium() -> Option<jacana::CdpBackend> {
     let found = jacana::CdpBackend::discover();

@@ -1,18 +1,22 @@
 //! Host OS dependency and capability probing across all capture backends.
 
+#[cfg(all(windows, feature = "ffmpeg"))]
+use crate::backend::WindowsDesktopBackend;
 use crate::backend::android_adb::ADB;
 use crate::backend::{AndroidAdbBackend, CdpBackend, FirefoxBackend};
 #[cfg(all(unix, feature = "ffmpeg"))]
 use crate::backend::{LinuxWaylandBackend, LinuxX11Backend};
+#[cfg(feature = "ffmpeg")]
+use crate::common::desktop::AT_THE_ORIGIN;
 #[cfg(all(unix, feature = "ffmpeg"))]
-use crate::common::desktop::{AT_THE_ORIGIN, PLACED_BY_OTHERS};
+use crate::common::desktop::PLACED_BY_OTHERS;
 use crate::common::runtime::Runtime;
 use crate::common::traits::CaptureBackend;
 use crate::session::{BackendKind, BackendReport};
-#[cfg(all(unix, feature = "ffmpeg"))]
+#[cfg(feature = "ffmpeg")]
 use std::path::PathBuf;
 
-#[cfg(all(unix, feature = "ffmpeg"))]
+#[cfg(feature = "ffmpeg")]
 const FFMPEG_TOOL: &str = "ffmpeg";
 #[cfg(all(unix, feature = "ffmpeg"))]
 const XVFB_TOOL: &str = "Xvfb";
@@ -29,6 +33,9 @@ const CHROMIUM_GUIDANCE: &str = "Install a Chromium-family browser using your OS
 const X11_GUIDANCE: &str = "Install Xvfb and ffmpeg; for the UI tree and widgets by name, dbus-daemon, at-spi2-core and python3-gi (e.g. `apt install xvfb ffmpeg python3-gi at-spi2-core dbus`).";
 #[cfg(all(unix, feature = "ffmpeg"))]
 const WAYLAND_GUIDANCE: &str = "Install Xvfb, ffmpeg, python3, dbus-daemon, and weston (e.g. `apt install xvfb ffmpeg python3-gi at-spi2-core dbus weston`), or cosmic-comp.";
+#[cfg(all(windows, feature = "ffmpeg"))]
+const WINDOWS_GUIDANCE: &str =
+    "Install ffmpeg (e.g. `winget install ffmpeg`), or build with the `ffmpeg-vendored` feature.";
 const ADB_GUIDANCE: &str =
     "Install Android Platform Tools (`adb`) from https://developer.android.com/tools/adb.";
 const FIREFOX_DEP: &str = "firefox";
@@ -66,7 +73,7 @@ fn probe_cdp() -> BackendReport {
 }
 
 /// The `ffmpeg` this build runs, when it is there.
-#[cfg(all(unix, feature = "ffmpeg"))]
+#[cfg(feature = "ffmpeg")]
 fn resolve_ffmpeg() -> Option<PathBuf> {
     Runtime::find_program(crate::ffmpeg::path())
 }
@@ -138,6 +145,25 @@ fn probe_wayland() -> BackendReport {
     }
 }
 
+#[cfg(all(windows, feature = "ffmpeg"))]
+fn probe_windows() -> BackendReport {
+    let ffmpeg = resolve_ffmpeg();
+    BackendReport {
+        id: "windows-desktop".to_owned(),
+        label: "Windows desktop (UI Automation + ffmpeg)".to_owned(),
+        kind: BackendKind::Desktop,
+        available: ffmpeg.is_some(),
+        capabilities: AT_THE_ORIGIN,
+        missing_dependencies: if ffmpeg.is_some() {
+            Vec::new()
+        } else {
+            vec![FFMPEG_TOOL.to_owned()]
+        },
+        detected_binaries: ffmpeg.into_iter().collect(),
+        install_guidance: WINDOWS_GUIDANCE.to_owned(),
+    }
+}
+
 fn probe_android() -> BackendReport {
     let mut detected = Vec::new();
     let mut missing = Vec::new();
@@ -193,6 +219,8 @@ pub fn backend_named(id: &str) -> Option<Box<dyn CaptureBackend>> {
         || Some(boxed(LinuxX11Backend::default())),
         #[cfg(all(unix, feature = "ffmpeg"))]
         || Some(boxed(LinuxWaylandBackend::default())),
+        #[cfg(all(windows, feature = "ffmpeg"))]
+        || Some(boxed(WindowsDesktopBackend)),
         || Some(boxed(AndroidAdbBackend::default())),
     ];
     backends
@@ -212,6 +240,8 @@ pub fn probe_environment() -> Vec<BackendReport> {
         probe_x11(),
         #[cfg(all(unix, feature = "ffmpeg"))]
         probe_wayland(),
+        #[cfg(all(windows, feature = "ffmpeg"))]
+        probe_windows(),
         probe_android(),
     ]
 }

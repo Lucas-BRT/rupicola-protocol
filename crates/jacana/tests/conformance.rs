@@ -2,6 +2,9 @@
 //! application, and one it does not declare is refused.
 
 mod support;
+#[cfg(windows)]
+#[path = "fixtures/win32_app.rs"]
+mod win32_app;
 
 use jacana::session::{Capabilities, Capability, Environment, Plan, Step, Target, WaitCondition};
 use jacana::{CaptureBackend, run_plan};
@@ -44,6 +47,15 @@ impl Fixture {
                     env!("CARGO_MANIFEST_DIR")
                 )],
             ),
+            button: "Go",
+            field: "field",
+        }
+    }
+
+    #[cfg(windows)]
+    fn win32() -> Self {
+        Self {
+            target: win32_app::target(),
             button: "Go",
             field: "field",
         }
@@ -356,6 +368,14 @@ fn linux_wayland() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_desktop() {
+    if support::has_windows_desktop() {
+        Fixture::win32().check(&jacana::WindowsDesktopBackend, "win32");
+    }
+}
+
 /// A compositor that decides where the window goes.
 #[cfg(unix)]
 #[test]
@@ -372,7 +392,6 @@ fn linux_wayland_floating() {
 /// The probe describes the backends that exist, so it may not promise anything else.
 #[test]
 fn the_probe_and_the_backends_agree() {
-    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has more backends"))]
     let mut backends: Vec<Box<dyn CaptureBackend>> = vec![
         Box::new(jacana::CdpBackend::new("chromium")),
         Box::new(jacana::FirefoxBackend::new("firefox")),
@@ -383,6 +402,8 @@ fn the_probe_and_the_backends_agree() {
         backends.push(Box::new(jacana::LinuxX11Backend::default()));
         backends.push(Box::new(jacana::LinuxWaylandBackend::default()));
     }
+    #[cfg(windows)]
+    backends.push(Box::new(jacana::WindowsDesktopBackend));
     let reports = jacana::probe_environment();
     for backend in backends {
         let report = reports

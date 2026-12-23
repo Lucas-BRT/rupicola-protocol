@@ -55,7 +55,7 @@ pub(crate) trait Desktop: Send {
     fn press(&mut self, key: &str, held: &[&str]) -> Result<(), CaptureError>;
 
     /// The tree of what the target shows now.
-    fn tree(&self) -> Result<UiSnapshot, CaptureError>;
+    fn tree(&mut self) -> Result<UiSnapshot, CaptureError>;
 
     /// What `ffmpeg` captures.
     fn source(&self) -> Source;

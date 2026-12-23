@@ -189,6 +189,13 @@ pub(crate) fn x11_symbol(key: &str) -> Result<u32, CaptureError> {
         .ok_or_else(|| not_a_key(key))
 }
 
+/// The Windows virtual key code of `key`, a name or a character of a US keyboard.
+#[cfg(all(windows, feature = "ffmpeg"))]
+pub(crate) fn virtual_key(key: &str) -> Option<u16> {
+    let code = KeyPress::parse(key, false)?.virtual_key;
+    u16::try_from(code).ok().filter(|code| *code != 0)
+}
+
 /// The character `WebDriver` knows a key by, for the ones that print nothing: `(key, character)`.
 const WEBDRIVER: &[(&str, char)] = &[
     ("Backspace", '\u{e003}'),

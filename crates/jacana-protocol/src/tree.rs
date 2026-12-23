@@ -27,6 +27,8 @@ pub enum SnapshotSource {
     Atspi,
     /// Android's UI Automator.
     Uiautomator,
+    /// UI Automation, the accessibility API of Windows.
+    Uia,
     /// A vision or OCR detector operating on the captured frame.
     Vision,
     /// Native accessibility/DOM tree fused with vision detections.
@@ -204,6 +206,32 @@ impl WidgetKind {
             .iter()
             .find_map(|(name, kind)| (normalized == *name).then_some(*kind))
             .unwrap_or(Self::Other)
+    }
+
+    /// The kind of a Windows UI Automation element, from the name of its control type (for
+    /// example `"Button"`, `"Edit"`, `"TabItem"`).
+    #[must_use]
+    pub fn from_uia_control_type(name: &str) -> Self {
+        match name {
+            "Button" | "SplitButton" => Self::Button,
+            "Hyperlink" => Self::Link,
+            "Text" => Self::Text,
+            "Image" => Self::Image,
+            "Edit" | "Spinner" => Self::TextBox,
+            "CheckBox" => Self::Checkbox,
+            "RadioButton" => Self::Radio,
+            "Slider" => Self::Slider,
+            "ComboBox" => Self::ComboBox,
+            "List" | "Tree" | "DataGrid" | "Table" => Self::List,
+            "ListItem" | "TreeItem" | "DataItem" => Self::ListItem,
+            "TabItem" => Self::Tab,
+            "Menu" | "MenuBar" => Self::Menu,
+            "MenuItem" => Self::MenuItem,
+            "Window" => Self::Window,
+            "Document" | "Group" | "Header" | "Pane" | "StatusBar" | "Tab" | "TitleBar"
+            | "ToolBar" | "AppBar" => Self::Group,
+            _ => Self::Other,
+        }
     }
 }
 
@@ -789,6 +817,21 @@ mod tests {
             ("android.webkit.WebView", WidgetKind::Other),
         ] {
             assert_eq!(WidgetKind::from_android_class(class), kind, "{class}");
+        }
+    }
+
+    #[test]
+    fn uia_control_types_map_to_kinds() {
+        for (name, kind) in [
+            ("Button", WidgetKind::Button),
+            ("Edit", WidgetKind::TextBox),
+            ("Tab", WidgetKind::Group),
+            ("TabItem", WidgetKind::Tab),
+            ("TreeItem", WidgetKind::ListItem),
+            ("Window", WidgetKind::Window),
+            ("ScrollBar", WidgetKind::Other),
+        ] {
+            assert_eq!(WidgetKind::from_uia_control_type(name), kind, "{name}");
         }
     }
 

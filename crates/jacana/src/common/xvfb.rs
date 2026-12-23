@@ -246,7 +246,7 @@ impl Desktop for Xvfb {
             .press(&[keys::x11_symbol(key)?], &held, !self.nested)
     }
 
-    fn tree(&self) -> Result<UiSnapshot, CaptureError> {
+    fn tree(&mut self) -> Result<UiSnapshot, CaptureError> {
         let address = self.atspi_address.as_ref().ok_or_else(|| {
             CaptureError::environment(
                 "acting on widgets by name needs dbus-daemon and at-spi2-core on this system",

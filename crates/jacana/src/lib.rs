@@ -7,7 +7,7 @@
 //! Calls block until they are done, and sessions are [`Send`]: from an async runtime, run them
 //! on a thread that may block, such as the ones of `tokio::task::spawn_blocking`.
 //!
-//! Clips, annotations and the Linux desktop backends need `ffmpeg`, and come with a feature:
+//! Clips, annotations and the desktop backends need `ffmpeg`, and come with a feature:
 //! `ffmpeg` runs the installed one and `ffmpeg-vendored` brings one. Without either, web
 //! backends do not offer [`session::Capability::Video`]; Android records on the device.
 
@@ -24,6 +24,8 @@ pub mod agent {
     pub use crate::common::agent::{join, listen, serve};
 }
 
+#[cfg(all(windows, feature = "ffmpeg"))]
+pub use backend::WindowsDesktopBackend;
 pub use backend::{
     AndroidAdbBackend, CdpBackend, CommandVisionDetector, FirefoxBackend, VisionDetection,
 };

@@ -2,7 +2,7 @@
 
 # jacana
 
-One Rust library to observe, drive and capture graphical interfaces: web pages, Linux desktop applications and Android devices, behind a single session contract.
+One Rust library to observe, drive and capture graphical interfaces: web pages, Linux and Windows desktop applications and Android devices, behind a single session contract.
 
 > Formerly `rupicola-protocol`. See [Upgrading from 0.3.0](#upgrading-from-030-unreleased) for the new names.
 
@@ -24,7 +24,7 @@ Calls block until they are done. From an async runtime, run them on a thread tha
 let bundle = tokio::task::spawn_blocking(move || run_plan(&backend, &plan, &out)).await??;
 ```
 
-Clips, annotations, GIFs and the Linux X11 and Wayland backends need `ffmpeg`. Pick where it comes from:
+Clips, annotations, GIFs and the desktop backends need `ffmpeg`. Pick where it comes from:
 
 | Feature | `ffmpeg` that runs |
 | :--- | :--- |
@@ -242,6 +242,7 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 | `FirefoxBackend` | Web, in Firefox (tested with 162) | the browser, `ffmpeg` for clips | the same; clips are made of screenshots, so they have fewer frames |
 | `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `keyboard`, `waits`, `ui-tree`, `marks`, `video` |
 | `LinuxWaylandBackend` | Linux Wayland (nested `weston`) | those of `LinuxX11Backend`, and `weston` | the same; it types what a US keyboard has. With `compositor: "cosmic-comp"` the window goes where the compositor puts it, so there are no `widgets`, `hover` and `marks`. |
+| `WindowsDesktopBackend` (experimental) | Windows desktop, through UI Automation | `ffmpeg` and the unlocked desktop of a logged-in user | those of `LinuxX11Backend`. Windows has one mouse and one keyboard, and a session takes both: use a virtual machine, or another machine through `RemoteBackend` |
 | `RemoteBackend` | whatever the backend on the other machine captures | a command that leads to a `jacana-agent` | those of that backend |
 | `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `keyboard` (printable ASCII; `GoBack`, `GoHome` and `AppSwitch` are its buttons), `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 

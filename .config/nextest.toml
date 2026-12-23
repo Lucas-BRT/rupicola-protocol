@@ -8,3 +8,11 @@ threads-required = "num-cpus"
 [[profile.default.overrides]]
 filter = "package(jacana) and (binary(web_pages) or binary(session_web) or binary(remote) or binary(conformance))"
 threads-required = 2
+
+# A Windows machine has one desktop, one mouse and one keyboard.
+[test-groups]
+windows-desktop = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "test(windows_desktop)"
+test-group = "windows-desktop"

@@ -6,7 +6,7 @@ pub(crate) mod android_adb;
 pub(crate) mod annotate;
 pub(crate) mod bidi;
 pub(crate) mod cdp;
-#[cfg(all(unix, feature = "ffmpeg"))]
+#[cfg(feature = "ffmpeg")]
 pub(crate) mod desktop;
 pub(crate) mod keys;
 #[cfg(all(unix, feature = "ffmpeg"))]
@@ -25,8 +25,14 @@ pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod traits;
+#[cfg(all(windows, feature = "ffmpeg"))]
+pub(crate) mod uia;
 pub(crate) mod vision;
 pub(crate) mod web_session;
+#[cfg(all(windows, feature = "ffmpeg"))]
+pub(crate) mod win32;
+#[cfg(all(windows, feature = "ffmpeg"))]
+pub(crate) mod windows_desktop;
 pub(crate) mod ws;
 #[cfg(all(unix, feature = "ffmpeg"))]
 pub(crate) mod x11;

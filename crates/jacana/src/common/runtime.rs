@@ -133,6 +133,12 @@ impl Child {
         self.inner.id()
     }
 
+    /// The process's handle, which is valid for as long as this is alive.
+    #[cfg(windows)]
+    pub(crate) fn handle(&self) -> std::os::windows::io::RawHandle {
+        std::os::windows::io::AsRawHandle::as_raw_handle(&self.inner)
+    }
+
     /// Whether the process has already ended.
     pub(crate) fn has_exited(&mut self) -> bool {
         matches!(self.inner.try_wait(), Ok(Some(_)))
@@ -334,7 +340,6 @@ impl Runtime {
     }
 
     /// Whether `path` is a file with something in it.
-    #[cfg(unix)]
     pub(crate) fn has_content(path: &Path) -> bool {
         path.metadata().is_ok_and(|metadata| metadata.len() > 0)
     }

@@ -1,4 +1,4 @@
-//! Which `ffmpeg` records clips, takes Linux desktop screenshots and draws annotations.
+//! Which `ffmpeg` records clips, takes desktop screenshots and draws annotations.
 //!
 //! The `ffmpeg` feature runs the one installed on the machine. `ffmpeg-vendored` also brings
 //! one: the build downloads a pinned static build, checks its SHA-256 and leaves it in Cargo's
