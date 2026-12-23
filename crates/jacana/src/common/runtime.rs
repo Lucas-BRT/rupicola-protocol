@@ -21,7 +21,6 @@ const EXIT_POLL_MAX: Duration = Duration::from_millis(10);
 /// hold the pipe open for good.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 /// Names tried for a private directory before giving up.
-#[cfg(unix)]
 const PRIVATE_DIR_TRIES: u32 = 16;
 
 /// Waits for `child` to end, and kills it when `limit` passes first.
@@ -50,7 +49,7 @@ fn wait_within(child: &mut std::process::Child, limit: Duration) -> io::Result<E
 }
 
 /// Collects what a process writes to a pipe, on a thread of its own.
-struct Drain {
+pub(crate) struct Drain {
     data: Arc<Mutex<Vec<u8>>>,
     ended: Receiver<()>,
 }
@@ -75,8 +74,8 @@ impl Drain {
         Self { data, ended }
     }
 
-    /// What arrived, once the pipe ended or `deadline` passed.
-    fn finish(self, deadline: Instant) -> Vec<u8> {
+    /// What arrived since the last time, once the pipe ended or `deadline` passed.
+    pub(crate) fn wait(&self, deadline: Instant) -> Vec<u8> {
         let _ = self
             .ended
             .recv_timeout(deadline.saturating_duration_since(Instant::now()));
@@ -152,6 +151,16 @@ impl Child {
             .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
         stdin.write_all(data)?;
         stdin.flush()
+    }
+
+    /// The process's stdout, to read it some other way than [`Self::read_message_timeout`].
+    pub(crate) fn take_stdout(&mut self) -> Option<BufReader<std::process::ChildStdout>> {
+        self.stdout.take()
+    }
+
+    /// Collects the process's stderr from now on.
+    pub(crate) fn drain_stderr(&mut self) -> Drain {
+        Drain::start(self.inner.stderr.take())
     }
 
     /// Closes the process's stdin.
@@ -247,8 +256,8 @@ impl Runtime {
         let deadline = Instant::now() + DRAIN_GRACE;
         Ok(Output {
             status,
-            stdout: stdout.finish(deadline),
-            stderr: stderr.finish(deadline),
+            stdout: stdout.wait(deadline),
+            stderr: stderr.wait(deadline),
         })
     }
 
@@ -299,7 +308,6 @@ impl Runtime {
         std::fs::remove_dir_all(path)
     }
 
-    #[cfg(unix)]
     pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
     }
@@ -339,10 +347,8 @@ impl Runtime {
     /// A new directory for temporary files that only its owner can open.
     ///
     /// Everyone can write where it goes, so a directory that is already there may be someone
-    /// else's and is never used.
-    #[cfg(unix)]
+    /// else's and is never used. On Windows the temporary directory is the user's own.
     pub(crate) fn private_dir() -> io::Result<std::path::PathBuf> {
-        use std::os::unix::fs::DirBuilderExt as _;
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::SystemTime;
         static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -355,7 +361,14 @@ impl Runtime {
                 std::process::id(),
                 COUNT.fetch_add(1, Ordering::Relaxed)
             ));
-            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            let builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            let builder = {
+                let mut builder = builder;
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder
+            };
+            match builder.create(&dir) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
                 Ok(()) => return Ok(dir),

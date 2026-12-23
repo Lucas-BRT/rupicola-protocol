@@ -180,7 +180,27 @@ let plan = Plan {
 
 Each backend's `capabilities()` says what it can do; the [table below](#capture-backends-jacana) lists them.
 
-### 7. Annotate and make a GIF
+### 7. Capture on another machine
+
+`RemoteBackend` captures wherever a command leads, usually `ssh`: on a virtual machine, or on a computer with another operating system. The other side needs `jacana-agent`, of the same version:
+
+```sh
+cargo install --git https://github.com/Lucas-BRT/rupicola-protocol.git --rev <commit> jacana --features ffmpeg
+jacana-agent list   # the backends that machine can use
+```
+
+```rust
+use jacana::RemoteBackend;
+
+let backend = RemoteBackend::connect("ssh", &["my-vm", "jacana-agent", "web-firefox"])?;
+let bundle = run_plan(&backend, &plan, Path::new("target/from-the-vm"))?;
+```
+
+It can do what the backend over there can, and its files come back to this machine. Targets are opened over there. The SSH keys and permissions are the ones `ssh` already uses: whoever can reach the agent can start programs as its user.
+
+On Windows and macOS a program started through SSH does not see the desktop. There, leave `jacana-agent listen <backend>` running in the desktop session, and connect with `jacana-agent join` instead. The one that listens accepts only programs of the same user on the same machine.
+
+### 8. Annotate and make a GIF
 
 What a bundle holds can be annotated and turned into a GIF afterwards (both need the `ffmpeg` or `ffmpeg-vendored` feature, and return their error as a `String`, which the snippet wraps in a `CaptureError`):
 
@@ -222,6 +242,7 @@ mp4_to_gif(&bundle.clips[0].mp4, Path::new("click.gif"), 320)
 | `FirefoxBackend` | Web, in Firefox (tested with 162) | the browser, `ffmpeg` for clips | the same; clips are made of screenshots, so they have fewer frames |
 | `LinuxX11Backend` | Linux Desktop (GTK4, Iced, egui, Qt) | `Xvfb`, `ffmpeg`; for the tree and for widgets by name, `dbus-daemon`, `at-spi2-core` and `python3-gi` | `pointer`, `widgets`, `hover`, `keyboard`, `waits`, `ui-tree`, `marks`, `video` |
 | `LinuxWaylandBackend` | Linux Wayland (nested `weston`) | those of `LinuxX11Backend`, and `weston` | the same; it types what a US keyboard has. With `compositor: "cosmic-comp"` the window goes where the compositor puts it, so there are no `widgets`, `hover` and `marks`. |
+| `RemoteBackend` | whatever the backend on the other machine captures | a command that leads to a `jacana-agent` | those of that backend |
 | `AndroidAdbBackend` | Android Emulator / Device; the target is an app (`org.example.app` or `package/activity`), or the screen as it is | `adb` | `pointer`, `keyboard` (printable ASCII; `GoBack`, `GoHome` and `AppSwitch` are its buttons), `widgets` (a right-click is a long press), `waits`, `ui-tree`, `marks`, `video` |
 
 Every backend takes screenshots, and pauses for a fixed time. The capabilities:

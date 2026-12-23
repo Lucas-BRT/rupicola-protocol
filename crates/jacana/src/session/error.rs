@@ -11,7 +11,7 @@ pub enum ErrorClass {
     Target,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CaptureError {
     pub class: ErrorClass,
     pub message: String,

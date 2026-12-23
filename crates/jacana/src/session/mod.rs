@@ -279,7 +279,7 @@ impl std::fmt::Display for WaitCondition {
 const HIGH_TREE_SKEW_WARNING_MS: u64 = 500;
 
 /// Measured timing between screenshot pixel capture and UI tree extraction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CaptureTiming {
     /// Milliseconds spent capturing the screenshot PNG.
     pub screenshot_ms: u64,
@@ -329,7 +329,7 @@ pub struct Checkpoint {
 const LOW_FPS_WARNING_RATIO: f64 = 0.75;
 
 /// Measured frame cadence and rate telemetry for a recorded [`Clip`].
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ClipTelemetry {
     /// Total raw compositor or screencast frame events received from the backend.
     pub raw_frames: usize,

@@ -320,6 +320,26 @@ fn firefox_over_bidi() {
     Fixture::page().check(&backend, "page");
 }
 
+/// The agent on this machine, reached without a network in between.
+fn agent(backend: &str) -> jacana::RemoteBackend {
+    jacana::RemoteBackend::connect(env!("CARGO_BIN_EXE_jacana-agent"), &[backend]).unwrap()
+}
+
+#[test]
+fn chromium_through_an_agent() {
+    if support::chromium().is_some() {
+        Fixture::page().check(&agent("web-chromium-cdp"), "chromium");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_x11_through_an_agent() {
+    if support::has_desktop("x11", &["Xvfb"]) {
+        Fixture::gtk4().check(&agent("linux-x11-xvfb"), "x11");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn linux_x11() {

@@ -4,6 +4,8 @@ use crate::backend::android_adb::ADB;
 use crate::backend::cdp::BROWSER_CANDIDATES;
 use crate::backend::tool::Tool;
 use crate::backend::{AndroidAdbBackend, CdpBackend, FirefoxBackend};
+#[cfg(all(unix, feature = "ffmpeg"))]
+use crate::backend::{LinuxWaylandBackend, LinuxX11Backend};
 use crate::common::runtime::Runtime;
 use crate::common::traits::CaptureBackend;
 #[cfg(all(unix, feature = "ffmpeg"))]
@@ -188,6 +190,30 @@ fn probe_firefox() -> BackendReport {
         },
         install_guidance: FIREFOX_GUIDANCE.to_owned(),
     }
+}
+
+/// The backend that calls itself `id`, as [`probe_environment`] lists them, set up as its
+/// `default` or `discover` does. `None` for one this platform does not have, or a browser that is
+/// not installed.
+#[must_use]
+pub fn backend_named(id: &str) -> Option<Box<dyn CaptureBackend>> {
+    type Find = fn() -> Option<Box<dyn CaptureBackend>>;
+    fn boxed(backend: impl CaptureBackend + 'static) -> Box<dyn CaptureBackend> {
+        Box::new(backend)
+    }
+    let backends: &[Find] = &[
+        || CdpBackend::discover().map(boxed),
+        || FirefoxBackend::discover().map(boxed),
+        #[cfg(all(unix, feature = "ffmpeg"))]
+        || Some(boxed(LinuxX11Backend::default())),
+        #[cfg(all(unix, feature = "ffmpeg"))]
+        || Some(boxed(LinuxWaylandBackend::default())),
+        || Some(boxed(AndroidAdbBackend::default())),
+    ];
+    backends
+        .iter()
+        .filter_map(|find| find())
+        .find(|backend| backend.id() == id)
 }
 
 /// Probes the host OS for every supported capture backend, reporting detected binaries,

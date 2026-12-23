@@ -1,5 +1,6 @@
 //! The sessions of every backend, and what runs a plan on them.
 
+pub(crate) mod agent;
 pub(crate) mod android_adb;
 #[cfg(feature = "ffmpeg")]
 pub(crate) mod annotate;
@@ -12,6 +13,7 @@ pub(crate) mod linux_wayland;
 pub(crate) mod linux_x11;
 pub(crate) mod network;
 pub(crate) mod probe;
+pub(crate) mod remote;
 pub(crate) mod runner;
 #[cfg_attr(
     not(all(unix, feature = "ffmpeg")),

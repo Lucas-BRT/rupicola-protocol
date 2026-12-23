@@ -6,5 +6,5 @@ threads-required = "num-cpus"
 
 # A browser is many processes.
 [[profile.default.overrides]]
-filter = "package(jacana) and (binary(web_pages) or binary(session_web) or binary(conformance))"
+filter = "package(jacana) and (binary(web_pages) or binary(session_web) or binary(remote) or binary(conformance))"
 threads-required = 2
