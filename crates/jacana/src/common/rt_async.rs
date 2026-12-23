@@ -202,6 +202,11 @@ impl Runtime {
         tokio::fs::remove_dir_all(path).await
     }
 
+    #[cfg(unix)]
+    pub(crate) async fn remove_file(path: &Path) -> io::Result<()> {
+        tokio::fs::remove_file(path).await
+    }
+
     pub(crate) async fn rename(from: &Path, to: &Path) -> io::Result<()> {
         tokio::fs::rename(from, to).await
     }
@@ -218,6 +223,14 @@ impl Runtime {
         tokio::fs::metadata(path)
             .await
             .is_ok_and(|metadata| metadata.is_file())
+    }
+
+    /// Whether `path` is a file with something in it.
+    #[cfg(unix)]
+    pub(crate) async fn has_content(path: &Path) -> bool {
+        tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|metadata| metadata.len() > 0)
     }
 
     /// The names of the entries of `dir`; empty when it cannot be read.

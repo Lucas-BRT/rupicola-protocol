@@ -14,7 +14,8 @@ pub(crate) mod flavour {
     use crate::backend::linux_atspi::{ATSPI_BUS_SETTLE_MS, AtspiBus, AtspiTree};
     use crate::backend::messages::{NO_RECORDING, RECORDING_RUNNING};
     use crate::backend::xvfb::{
-        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, Screen, XVFB_POLL_MS, XVFB_POLLS,
+        BUTTON_LEFT, BUTTON_RIGHT, PointerMove, RECORDING_FILE, RECORDING_POLL_MS, RECORDING_POLLS,
+        Screen, XVFB_POLL_MS, XVFB_POLLS,
     };
     use crate::common::rt::{Child, Runtime};
     use crate::common::traits::flavour::CaptureSession;
@@ -86,6 +87,19 @@ pub(crate) mod flavour {
                 }
             }
             Err(Screen::no_display(display_num))
+        }
+
+        /// Waits until ffmpeg has written the start of `file`, or has ended.
+        ///
+        /// It holds the first frames back for about a second while it starts, and writes no clip
+        /// at all when told to stop before that.
+        async fn wait_until_recording(ffmpeg: &mut Child, file: &Path) {
+            for _ in 0..RECORDING_POLLS {
+                if Runtime::has_content(file).await || ffmpeg.has_exited() {
+                    return;
+                }
+                Runtime::sleep(RECORDING_POLL_MS).await;
+            }
         }
 
         /// Waits until `server` serves display `:display_num`; false when it exits instead,
@@ -393,6 +407,8 @@ pub(crate) mod flavour {
             if self.recording.is_some() {
                 return Err(CaptureError::environment(RECORDING_RUNNING));
             }
+            // What an earlier recording left would pass for this one having started.
+            let _ = Runtime::remove_file(&self.artifacts.file(RECORDING_FILE)).await;
             let mut command = self.screen.grab(true);
             command
                 .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
@@ -413,6 +429,7 @@ pub(crate) mod flavour {
                 .recording
                 .take()
                 .ok_or_else(|| CaptureError::environment(NO_RECORDING))?;
+            Self::wait_until_recording(&mut child, &self.artifacts.file(RECORDING_FILE)).await;
             // `q` on stdin makes ffmpeg finish the file properly.
             let _ = child.write(b"q").await;
             child.close_stdin();

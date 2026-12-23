@@ -86,6 +86,37 @@ mod flavour {
         let _ = fs::remove_dir_all(&out);
     }
 
+    #[sync_test]
+    #[async_test]
+    async fn a_recording_stopped_at_once_still_yields_a_clip() {
+        if !available("Xvfb") || !available("ffmpeg") {
+            return;
+        }
+        let out = std::env::temp_dir().join(format!("jacana-{TAG}-session-x11-short"));
+        let _ = fs::remove_dir_all(&out);
+        let mut environment = Environment::new(VIEWPORT);
+        environment.warmup_ms = 0;
+        let plan = Plan {
+            target: Target {
+                command: "sleep".to_owned(),
+                args: vec![TARGET_SECONDS.to_owned()],
+            },
+            environment,
+            steps: vec![
+                Step::StartRecording,
+                Step::StopRecording {
+                    id: "short".to_owned(),
+                },
+            ],
+            allow_degraded: false,
+        };
+        let bundle = run_plan(&LinuxX11Backend::default(), &plan, &out)
+            .await
+            .unwrap();
+        assert!(fs::metadata(&bundle.clips[0].mp4).unwrap().len() > 0);
+        let _ = fs::remove_dir_all(&out);
+    }
+
     /// Another X server, stopped when dropped.
     struct OtherServer {
         process: std::process::Child,

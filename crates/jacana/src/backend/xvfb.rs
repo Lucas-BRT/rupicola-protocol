@@ -13,6 +13,9 @@ use std::process::{Command, Stdio};
 /// Milliseconds between looks at a starting Xvfb, and how many looks it gets.
 pub(crate) const XVFB_POLL_MS: u64 = 20;
 pub(crate) const XVFB_POLLS: u32 = 500;
+/// Milliseconds between looks at a recording that has yet to write, and how many looks it gets.
+pub(crate) const RECORDING_POLL_MS: u64 = 20;
+pub(crate) const RECORDING_POLLS: u32 = 500;
 /// Displays tried when the backend names none: above those desktops and nested servers take.
 const FREE_DISPLAYS: RangeInclusive<u16> = 100..=999;
 /// Colour depth of the virtual screen, in bits.

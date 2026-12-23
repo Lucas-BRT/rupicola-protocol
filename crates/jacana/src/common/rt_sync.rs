@@ -233,6 +233,11 @@ impl Runtime {
         std::fs::remove_dir_all(path)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
+
     pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
         std::fs::rename(from, to)
     }
@@ -247,6 +252,12 @@ impl Runtime {
 
     pub(crate) fn is_file(path: &Path) -> bool {
         path.is_file()
+    }
+
+    /// Whether `path` is a file with something in it.
+    #[cfg(unix)]
+    pub(crate) fn has_content(path: &Path) -> bool {
+        path.metadata().is_ok_and(|metadata| metadata.len() > 0)
     }
 
     /// The names of the entries of `dir`; empty when it cannot be read.
